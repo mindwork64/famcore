@@ -67,7 +67,7 @@ pub struct Worker {
     frame_nanos: Arc<AtomicU64>,
     status: Arc<Mutex<UiStatus>>,
     battery_status: Arc<Mutex<Option<String>>>,
-    store: StateStore,
+    slot_statuses: Arc<Mutex<[SlotStatus; 10]>>,
     sample_rate: u32,
     channels: u16,
     queue_capacity: usize,
@@ -89,6 +89,7 @@ impl Worker {
             SessionError::Region("the ROM did not resolve to NTSC or PAL".to_owned())
         })?;
         let store = StateStore::new(&config.data_root, &identity);
+        let slot_statuses = Arc::new(Mutex::new(store.numbered_statuses(CORE_COMPATIBILITY)));
         let mut status_message: Vec<String> = Vec::new();
         let mut initial_preview = None;
 
@@ -194,6 +195,7 @@ impl Worker {
             saver: None,
             battery_errors: Arc::clone(&battery_errors),
             status: Arc::clone(&status),
+            slot_statuses: Arc::clone(&slot_statuses),
             frames: Arc::clone(&frames),
             paused: Arc::clone(&paused),
             error: Arc::clone(&error),
@@ -229,7 +231,7 @@ impl Worker {
             frame_nanos,
             status,
             battery_status: battery_errors,
-            store,
+            slot_statuses,
             sample_rate,
             channels,
             queue_capacity,
@@ -386,10 +388,14 @@ impl Worker {
         self.status.lock().map_or(0, |status| status.revision)
     }
 
-    /// Status of a numbered slot, read from disk for the UI.
+    /// Status of a numbered slot, served from the worker-maintained cache so the UI never does
+    /// disk I/O while drawing.
     #[must_use]
     pub fn slot_status(&self, slot: u8) -> SlotStatus {
-        self.store.status(SlotId::Manual(slot), CORE_COMPATIBILITY)
+        self.slot_statuses.lock().map_or_else(
+            |_| SlotStatus::Corrupt("slot status cache is unavailable".to_owned()),
+            |statuses| statuses[usize::from(slot.min(9))].clone(),
+        )
     }
 
     /// Battery writer error, if any.
@@ -418,6 +424,7 @@ struct Runtime {
     saver: Option<BatterySaver>,
     battery_errors: Arc<Mutex<Option<String>>>,
     status: Arc<Mutex<UiStatus>>,
+    slot_statuses: Arc<Mutex<[SlotStatus; 10]>>,
     frames: Arc<AtomicU64>,
     paused: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
@@ -630,6 +637,15 @@ fn flush_battery_if_changed(rt: &mut Runtime) {
     }
 }
 
+fn refresh_slot_cache(rt: &mut Runtime, slot: SlotId) {
+    if let SlotId::Manual(number) = slot {
+        let status = rt.store.status(slot, CORE_COMPATIBILITY);
+        if let Ok(mut statuses) = rt.slot_statuses.lock() {
+            statuses[usize::from(number)] = status;
+        }
+    }
+}
+
 fn save_slot(rt: &mut Runtime, slot: SlotId) -> Result<(), PersistenceError> {
     let region = rt
         .session
@@ -663,6 +679,7 @@ fn save_slot(rt: &mut Runtime, slot: SlotId) -> Result<(), PersistenceError> {
             .map_err(|err| PersistenceError::Format(err.to_string()))?,
     };
     rt.store.save(&state)?;
+    refresh_slot_cache(rt, slot);
     let message = match slot {
         SlotId::Manual(number) => format!(
             "Saved slot {number}: frame {}, {}",
@@ -714,6 +731,7 @@ fn load_slot(rt: &mut Runtime, slot: SlotId) -> Result<(), PersistenceError> {
     }
     rt.sequence.fetch_add(1, Ordering::Release);
     rt.next = Instant::now();
+    refresh_slot_cache(rt, slot);
     let message = format!(
         "Loaded slot {}: frame {}, {}{}",
         match slot {

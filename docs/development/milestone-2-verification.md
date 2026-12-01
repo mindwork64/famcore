@@ -120,6 +120,8 @@ Codex reviewed `80dedb2` and raised four P2 findings, all fixed before the final
    restored frame count can no longer produce a false successful smoke run.
 10. Persistence files are size-checked before `fs::read`, so an oversized corrupt/replaced file
     cannot allocate past the format bound (covered for battery and state files).
+11. Slot status is served from a worker-maintained cache; the egui draw path no longer reads and
+    checksums state files when the active slot changes.
 
 The earlier Jenkins PR-5 build #1 failure was a test-only race: it asserted the live frame counter
 against the moment after save rather than the slot's recorded frame. The test now pauses before
