@@ -110,6 +110,10 @@ Codex reviewed `80dedb2` and raised four P2 findings, all fixed before the final
    only after argument parsing and only when no explicit path was supplied.
 4. If an existing primary cannot be read for an unexpected reason, battery and state saves now
    propagate that error instead of replacing a possibly recoverable primary.
+5. Battery acknowledgements are drained while paused, so a failed write is reported without
+   waiting for play to resume.
+6. A successful retry clears the UI-facing battery warning.
+7. Selecting another slot refreshes the preview from that slot's own metadata (or clears it).
 
 The earlier Jenkins PR-5 build #1 failure was a test-only race: it asserted the live frame counter
 against the moment after save rather than the slot's recorded frame. The test now pauses before

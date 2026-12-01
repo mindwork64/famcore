@@ -102,22 +102,28 @@ impl StateStore {
     pub fn load(&self, slot: SlotId, core_compatibility: &str) -> Result<LoadedState, Error> {
         let path = self.slot_path(slot)?;
         let backup = backup_path(&path);
-        let primary = read_optional(&path)?;
-        let primary_error = match primary {
-            Some(bytes) => match decode_state(&bytes, &self.sha256, core_compatibility) {
+        let mut primary_error = None;
+        let primary = match read_optional(&path) {
+            Ok(primary) => primary,
+            Err(err) => {
+                primary_error = Some(err);
+                None
+            }
+        };
+        if let Some(bytes) = primary {
+            match decode_state(&bytes, &self.sha256, core_compatibility) {
                 Ok(state) => {
                     return Ok(LoadedState {
                         state,
                         warning: None,
                     });
                 }
-                Err(err) => Some(err),
-            },
-            None => None,
-        };
+                Err(err) => primary_error = Some(err),
+            }
+        }
 
-        match read_optional(&backup)? {
-            Some(bytes) => match decode_state(&bytes, &self.sha256, core_compatibility) {
+        match read_optional(&backup) {
+            Ok(Some(bytes)) => match decode_state(&bytes, &self.sha256, core_compatibility) {
                 Ok(state) => Ok(LoadedState {
                     state,
                     warning: Some(format!(
@@ -130,8 +136,9 @@ impl StateStore {
                 }),
                 Err(backup_error) => Err(primary_error.unwrap_or(backup_error)),
             },
-            None => Err(primary_error
+            Ok(None) => Err(primary_error
                 .unwrap_or_else(|| Error::Format(format!("no save state at {}", path.display())))),
+            Err(backup_error) => Err(primary_error.unwrap_or(backup_error)),
         }
     }
 

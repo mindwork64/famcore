@@ -501,6 +501,9 @@ fn run(mut rt: Runtime) {
             return;
         }
         if rt.session.is_paused() {
+            // Battery writes can still complete and fail while the user is paused; surface that
+            // without waiting for the next emulated frame.
+            drain_battery_acks(&mut rt);
             thread::sleep(Duration::from_millis(10));
             continue;
         }
@@ -574,18 +577,17 @@ fn shutdown(rt: &mut Runtime) {
     }
 }
 
-fn flush_battery_if_changed(rt: &mut Runtime) {
-    if rt.battery.is_none() || rt.saver.is_none() {
-        return;
-    }
-
-    // An image is only marked persisted after the writer acknowledges a successful write. A full
-    // queue or a failed write leaves it dirty and the next check retries.
+fn drain_battery_acks(rt: &mut Runtime) {
     let mut ack_error = None;
     if let Some(saver) = rt.saver.as_mut() {
         for result in saver.drain_acks() {
             match result {
-                Ok(()) => rt.last_battery = rt.pending_battery.take(),
+                Ok(()) => {
+                    rt.last_battery = rt.pending_battery.take();
+                    if let Ok(mut slot) = rt.battery_errors.lock() {
+                        *slot = None;
+                    }
+                }
                 Err(err) => {
                     rt.pending_battery = None;
                     ack_error = Some(err);
@@ -598,6 +600,16 @@ fn flush_battery_if_changed(rt: &mut Runtime) {
     {
         *slot = Some(error);
     }
+}
+
+fn flush_battery_if_changed(rt: &mut Runtime) {
+    if rt.battery.is_none() || rt.saver.is_none() {
+        return;
+    }
+
+    // An image is only marked persisted after the writer acknowledges a successful write. A full
+    // queue or a failed write leaves it dirty and the next check retries.
+    drain_battery_acks(rt);
     if rt.pending_battery.is_some() {
         return;
     }
