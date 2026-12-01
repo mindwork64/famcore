@@ -25,7 +25,8 @@ specified CPAL 0.18.2 and a documented SPSC queue, preferring rtrb 0.4.1.
   silently with a visible status.
 - Overrun policy: drop the newest sample when the queue is full and count it. Underrun policy:
   write silence for the missing frame and count it. Pause writes silence without counting
-  underruns and leaves queued samples untouched.
+  underruns and requests a one-shot queue flush so resuming does not replay samples that were
+  produced before the pause.
 - Counters are relaxed atomics; the UI reads a snapshot. The callback never touches the
   `Machine`, the filesystem, a mutex, or a logger.
 - The APU output rate is set from the negotiated device rate after the machine is created. This
@@ -44,7 +45,7 @@ specified CPAL 0.18.2 and a documented SPSC queue, preferring rtrb 0.4.1.
 
 ## Verification
 
-- Unit tests cover capacity, ordering, overrun drops, underrun silence, pause silence, channel
-  duplication and integer conversion without requiring a device.
+- Unit tests cover capacity, ordering, overrun drops, underrun silence, pause silence, pause
+  flush, channel duplication and integer conversion without requiring a device.
 - The VM exposes an Intel HDA playback device; the manual run records whether audio was audible
   or only enumerated.

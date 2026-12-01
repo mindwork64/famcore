@@ -24,17 +24,23 @@ cargo +1.88.0 test --workspace --all-features
 cargo +1.88.0 build --workspace --release
 ```
 
-Result: all exit 0. Tests: 28 passed, 0 failed.
+Result: all exit 0. Tests: 30 passed, 0 failed.
 
 | Target | Tests |
 |---|---:|
-| `famcore-app` unit tests (CLI, key map, session, demo) | 13 |
-| `famcore-audio` unit tests (queue, overrun, underrun, pause, conversion) | 6 |
+| `famcore-app` unit tests (CLI, key map, session, demo) | 14 |
+| `famcore-audio` unit tests (queue, overrun, underrun, pause, flush, conversion) | 7 |
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input/audio-rate boundary | 4 |
 
 `python3 scripts/dependency_inventory.py` exits 0 and reports 336 registry packages, all with a
 declared licence expression.
+
+Smoke status check under Xvfb:
+
+- `famcore --smoke-frames 5 /nonexistent/famcore-missing.nes` prints `FAMCORE_SMOKE failed ...`
+  and exits **1**.
+- `famcore --demo --smoke-frames 10` prints `FAMCORE_SMOKE ...` and exits **0**.
 
 ### New third-party dependencies
 
@@ -51,7 +57,7 @@ present in the Linux graph. FamCore's own licence remains undecided and no licen
 
 ## Gates on current stable
 
-Same four commands on rustc 1.99.1; all exit 0 and the same 28 tests pass.
+Same four commands on rustc 1.99.1; all exit 0 and the same 30 tests pass.
 
 ## Software GL smoke — local Xvfb
 

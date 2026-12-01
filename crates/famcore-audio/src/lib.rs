@@ -87,6 +87,7 @@ pub struct AudioOutput {
     producer: Producer<f32>,
     stats: Arc<AudioStats>,
     paused: Arc<AtomicBool>,
+    flush: Arc<AtomicBool>,
     sample_rate: u32,
     channels: u16,
     sample_format: SampleFormat,
@@ -117,6 +118,7 @@ impl AudioOutput {
         let (producer, consumer) = RingBuffer::new(capacity);
         let stats = Arc::new(AudioStats::default());
         let paused = Arc::new(AtomicBool::new(false));
+        let flush = Arc::new(AtomicBool::new(false));
 
         let stream = build_stream(
             &device,
@@ -125,6 +127,7 @@ impl AudioOutput {
             consumer,
             Arc::clone(&stats),
             Arc::clone(&paused),
+            Arc::clone(&flush),
         )?;
         stream
             .play()
@@ -135,6 +138,7 @@ impl AudioOutput {
             producer,
             stats,
             paused,
+            flush,
             sample_rate,
             channels,
             sample_format,
@@ -173,8 +177,12 @@ impl AudioOutput {
     }
 
     /// Pauses or resumes output. While paused the callback writes silence and does not count
-    /// underruns; queued samples are left for resume.
+    /// underruns. Pausing also requests a queue flush so resuming does not replay samples that
+    /// were produced before the pause.
     pub fn set_paused(&self, paused: bool) {
+        if paused {
+            self.flush.store(true, Ordering::Relaxed);
+        }
         self.paused.store(paused, Ordering::Relaxed);
     }
 
@@ -213,15 +221,16 @@ fn build_stream(
     consumer: Consumer<f32>,
     stats: Arc<AudioStats>,
     paused: Arc<AtomicBool>,
+    flush: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, AudioError> {
     match format {
-        SampleFormat::F32 => build::<f32>(device, config, consumer, stats, paused),
-        SampleFormat::F64 => build::<f64>(device, config, consumer, stats, paused),
-        SampleFormat::I8 => build::<i8>(device, config, consumer, stats, paused),
-        SampleFormat::I16 => build::<i16>(device, config, consumer, stats, paused),
-        SampleFormat::I32 => build::<i32>(device, config, consumer, stats, paused),
-        SampleFormat::U8 => build::<u8>(device, config, consumer, stats, paused),
-        SampleFormat::U16 => build::<u16>(device, config, consumer, stats, paused),
+        SampleFormat::F32 => build::<f32>(device, config, consumer, stats, paused, flush),
+        SampleFormat::F64 => build::<f64>(device, config, consumer, stats, paused, flush),
+        SampleFormat::I8 => build::<i8>(device, config, consumer, stats, paused, flush),
+        SampleFormat::I16 => build::<i16>(device, config, consumer, stats, paused, flush),
+        SampleFormat::I32 => build::<i32>(device, config, consumer, stats, paused, flush),
+        SampleFormat::U8 => build::<u8>(device, config, consumer, stats, paused, flush),
+        SampleFormat::U16 => build::<u16>(device, config, consumer, stats, paused, flush),
         other => Err(AudioError::UnsupportedFormat(format!("{other:?}"))),
     }
 }
@@ -232,6 +241,7 @@ fn build<T>(
     consumer: Consumer<f32>,
     stats: Arc<AudioStats>,
     paused: Arc<AtomicBool>,
+    flush: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, AudioError>
 where
     T: SizedSample + FromSample<f32>,
@@ -245,7 +255,14 @@ where
         .build_output_stream::<T, _, _>(
             *config,
             move |data: &mut [T], _info| {
-                render(data, channels, &mut consumer, &paused, &callback_stats);
+                render(
+                    data,
+                    channels,
+                    &mut consumer,
+                    &paused,
+                    &flush,
+                    &callback_stats,
+                );
             },
             move |_error| {
                 error_stats.device_errors.fetch_add(1, Ordering::Relaxed);
@@ -261,6 +278,7 @@ fn render<T>(
     channels: usize,
     consumer: &mut Consumer<f32>,
     paused: &AtomicBool,
+    flush: &AtomicBool,
     stats: &AudioStats,
 ) where
     T: SizedSample + FromSample<f32>,
@@ -269,6 +287,10 @@ fn render<T>(
         data.fill(T::EQUILIBRIUM);
         stats.paused_frames.fetch_add(1, Ordering::Relaxed);
         return;
+    }
+
+    if flush.swap(false, Ordering::Relaxed) {
+        while consumer.pop().is_ok() {}
     }
 
     for frame in data.chunks_mut(channels.max(1)) {
@@ -320,8 +342,9 @@ mod tests {
         let stats = stats();
         push_all(&mut producer, &[1.0, 0.5, -0.5], &stats);
         let paused = AtomicBool::new(false);
+        let flush = AtomicBool::new(false);
         let mut out = [0.0f32; 6];
-        render(&mut out, 2, &mut consumer, &paused, &stats);
+        render(&mut out, 2, &mut consumer, &paused, &flush, &stats);
         assert_eq!(out, [1.0, 1.0, 0.5, 0.5, -0.5, -0.5]);
         assert_eq!(stats.snapshot().underruns, 0);
     }
@@ -331,8 +354,9 @@ mod tests {
         let (_producer, mut consumer) = RingBuffer::new(8);
         let stats = stats();
         let paused = AtomicBool::new(false);
+        let flush = AtomicBool::new(false);
         let mut out = [1.0f32; 4];
-        render(&mut out, 2, &mut consumer, &paused, &stats);
+        render(&mut out, 2, &mut consumer, &paused, &flush, &stats);
         assert_eq!(out, [0.0; 4]);
         assert_eq!(stats.snapshot().underruns, 2);
     }
@@ -343,8 +367,9 @@ mod tests {
         let stats = stats();
         push_all(&mut producer, &[0.7, 0.8], &stats);
         let paused = AtomicBool::new(true);
+        let flush = AtomicBool::new(false);
         let mut out = [1.0f32; 2];
-        render(&mut out, 1, &mut consumer, &paused, &stats);
+        render(&mut out, 1, &mut consumer, &paused, &flush, &stats);
         assert_eq!(out, [0.0, 0.0]);
         let snapshot = stats.snapshot();
         assert_eq!(snapshot.underruns, 0);
@@ -353,13 +378,28 @@ mod tests {
     }
 
     #[test]
+    fn flush_discards_samples_produced_before_a_pause() {
+        let (mut producer, mut consumer) = RingBuffer::new(8);
+        let stats = stats();
+        push_all(&mut producer, &[0.1, 0.2, 0.3], &stats);
+        let paused = AtomicBool::new(false);
+        let flush = AtomicBool::new(true);
+        let mut out = [1.0f32; 2];
+        render(&mut out, 1, &mut consumer, &paused, &flush, &stats);
+        assert_eq!(consumer.slots(), 0, "stale samples are drained");
+        assert_eq!(out, [0.0, 0.0], "the flush buffer is silent");
+        assert!(!flush.load(Ordering::Relaxed), "flush is one-shot");
+    }
+
+    #[test]
     fn integer_formats_convert_within_range() {
         let (mut producer, mut consumer) = RingBuffer::new(8);
         let stats = stats();
         push_all(&mut producer, &[0.5, -0.5, 2.0], &stats);
         let paused = AtomicBool::new(false);
+        let flush = AtomicBool::new(false);
         let mut out = [0i16; 3];
-        render(&mut out, 1, &mut consumer, &paused, &stats);
+        render(&mut out, 1, &mut consumer, &paused, &flush, &stats);
         assert!(out[0] > 15_000 && out[0] < 17_000, "{out:?}");
         assert!(out[1] < 0, "{out:?}");
         assert_eq!(out[2], i16::MAX, "peaks are clamped, not wrapped");
@@ -367,7 +407,7 @@ mod tests {
         let (mut producer, mut consumer) = RingBuffer::new(8);
         push_all(&mut producer, &[0.0], &stats);
         let mut out = [0u16; 1];
-        render(&mut out, 1, &mut consumer, &paused, &stats);
+        render(&mut out, 1, &mut consumer, &paused, &flush, &stats);
         assert!((out[0] as i32 - 32_768).abs() < 64, "{out:?}");
     }
 }

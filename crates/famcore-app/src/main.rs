@@ -6,6 +6,7 @@ mod session;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
 
 use session::RomSource;
 
@@ -119,11 +120,13 @@ fn main() -> ExitCode {
 
     let source = options.source;
     let smoke_frames = options.smoke_frames;
-    match eframe::run_native(
+    let result = eframe::run_native(
         "FamCore",
         native_options,
         Box::new(move |cc| Ok(Box::new(app::FamCoreApp::new(cc, source, smoke_frames)))),
-    ) {
+    );
+    match result {
+        Ok(()) if app::SMOKE_FAILED.load(Ordering::Relaxed) => ExitCode::FAILURE,
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("famcore: failed to start the window: {error}");

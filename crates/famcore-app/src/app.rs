@@ -5,6 +5,7 @@
 //! emulated cycles. Input is forwarded to the FamCore-owned button API, audio goes through the
 //! bounded queue in `famcore-audio`, and the framebuffer is uploaded to one persistent texture.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -15,6 +16,10 @@ use crate::session::{RomSource, Session};
 
 /// One NTSC frame at 60.0988 Hz, rounded to integer nanoseconds.
 const NTSC_FRAME: Duration = Duration::from_nanos(16_666_667);
+
+/// Set when a `--smoke-frames` run could not load or run its ROM. `main` turns this into a
+/// non-zero process status; a window that closes is not by itself a passing smoke run.
+pub static SMOKE_FAILED: AtomicBool = AtomicBool::new(false);
 
 enum State {
     Running(Box<Session>),
@@ -320,6 +325,16 @@ impl FamCoreApp {
             return;
         }
         match &self.state {
+            State::Running(session) if session.error().is_some() => {
+                self.smoke_finished = true;
+                SMOKE_FAILED.store(true, Ordering::Relaxed);
+                println!(
+                    "FAMCORE_SMOKE failed error={:?} rss_kb={}",
+                    session.error().unwrap_or("unknown"),
+                    rss_kb()
+                );
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             State::Running(session) if session.frames() >= target => {
                 self.smoke_finished = true;
                 let stats = self
@@ -345,6 +360,7 @@ impl FamCoreApp {
             }
             State::Failed { message, .. } => {
                 self.smoke_finished = true;
+                SMOKE_FAILED.store(true, Ordering::Relaxed);
                 println!("FAMCORE_SMOKE failed error={message:?} rss_kb={}", rss_kb());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }

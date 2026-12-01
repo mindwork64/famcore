@@ -10,6 +10,10 @@ use famcore_core::{Button, Machine, Region};
 
 use crate::demo::demo_rom;
 
+/// Largest raw ROM file FamCore will read. The biggest NES images are well under this; the bound
+/// prevents a mistyped or hostile path from allocating unbounded memory before validation.
+pub const MAX_ROM_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Where a session's ROM comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RomSource {
@@ -39,6 +43,9 @@ pub enum SessionError {
     /// The file exists but is empty.
     #[error("ROM {path} is empty")]
     Empty { path: String },
+    /// The file is larger than the raw-ROM limit.
+    #[error("ROM {path} is too large ({size} bytes; limit {limit})")]
+    TooLarge { path: String, size: u64, limit: u64 },
     /// The engine rejected the header or contents.
     #[error("could not load ROM {name}: {detail}")]
     Load { name: String, detail: String },
@@ -66,14 +73,24 @@ impl Session {
         let rom = match source {
             RomSource::Demo => demo_rom(),
             RomSource::File(path) => {
+                let shown = path.display().to_string();
+                let metadata = fs::metadata(path).map_err(|err| SessionError::Read {
+                    path: shown.clone(),
+                    detail: err.to_string(),
+                })?;
+                if metadata.len() > MAX_ROM_BYTES {
+                    return Err(SessionError::TooLarge {
+                        path: shown,
+                        size: metadata.len(),
+                        limit: MAX_ROM_BYTES,
+                    });
+                }
                 let bytes = fs::read(path).map_err(|err| SessionError::Read {
-                    path: path.display().to_string(),
+                    path: shown.clone(),
                     detail: err.to_string(),
                 })?;
                 if bytes.is_empty() {
-                    return Err(SessionError::Empty {
-                        path: path.display().to_string(),
-                    });
+                    return Err(SessionError::Empty { path: shown });
                 }
                 bytes
             }
@@ -247,6 +264,17 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("could not load ROM"), "{message}");
         assert!(message.contains("famcore-invalid"), "{message}");
+    }
+
+    #[test]
+    fn oversized_rom_is_rejected_before_reading_it() {
+        let path = std::env::temp_dir().join(format!("famcore-large-{}.nes", std::process::id()));
+        let file = fs::File::create(&path).expect("create fixture");
+        file.set_len(MAX_ROM_BYTES + 1).expect("sparse size");
+        drop(file);
+        let error = Session::load(&RomSource::File(path.clone())).unwrap_err();
+        let _ = fs::remove_file(&path);
+        assert!(matches!(error, SessionError::TooLarge { .. }), "{error}");
     }
 
     #[test]

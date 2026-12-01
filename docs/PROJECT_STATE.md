@@ -41,7 +41,7 @@ Detailed commands and outputs: [milestone-1-verification.md](development/milesto
 |---|---|---|
 | `cargo fmt --all -- --check` | pass | pass |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass | pass |
-| `cargo test --workspace --all-features` | 28 passed | 28 passed |
+| `cargo test --workspace --all-features` | 30 passed | 30 passed |
 | `cargo build --workspace --release` | pass | pass |
 | `scripts/dependency_inventory.py` | exit 0, 336 registry packages | — |
 
