@@ -35,10 +35,13 @@ Work branch: `milestone-0-foundation`.
 ## CI
 
 - Jenkins: `famcore` multibranch pipeline, GitHub Branch Source, credential
-  `github-app-mindwork64`, check name `Jenkins / famcore`.
-- Build URL: recorded in the PR and `docs/development/jenkins.md` after the first run.
-- GitHub App `mindwork64-jenkins-ci` publishes the Jenkins-derived check; verified for the exact
-  head SHA before Milestone 0 is declared closed.
+  `github-app-mindwork64`, check name `Jenkins / famcore`, PRs built at the head revision.
+- Branch build #1: SUCCESS at `784e9179a08a9e332ad38e7478bb381007e3f83d`
+  (<https://jenkins.aeroflot2.ru/job/famcore/job/milestone-0-foundation/1/>).
+- PR #1 build #1: SUCCESS at the same SHA, with the App check
+  `Jenkins / famcore` = `success`
+  (<https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/1/>).
+- The documentation-only follow-up commit is verified by its own PR build; see the PR.
 
 ## Decisions
 

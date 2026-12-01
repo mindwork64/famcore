@@ -46,6 +46,11 @@ The multibranch job scans the GitHub repository with a periodic folder trigger (
 There is no inbound webhook proved to reach this host, so a push is picked up by the next scan;
 use "Scan Repository Now" for immediate verification.
 
+Pull requests are discovered with the **head revision** strategy, so Jenkins checks out the exact
+PR head commit that the GitHub App check is attached to (no synthetic merge commit). Legacy GitHub
+commit statuses from Branch Source are suppressed (`skipNotifications`); the GitHub App check is the
+single reported result.
+
 ## Manual API use (without exposing credentials)
 
 Credentials live in the workspace `.env` with the names `JENKINS_USERNAME` and `JENKINS_TOKEN`.
@@ -67,5 +72,9 @@ curl -sS -u "$JENKINS_USERNAME:$JENKINS_TOKEN" \
 ## Status
 
 - Job created: 2026-12-01 (Milestone 0).
-- First verified build and check result are recorded in the Milestone 0 pull request.
+- First branch build: [`famcore/milestone-0-foundation #1`](https://jenkins.aeroflot2.ru/job/famcore/job/milestone-0-foundation/1/)
+  — **SUCCESS**, commit `784e9179a08a9e332ad38e7478bb381007e3f83d`.
+- First PR build: [`famcore/PR-1 #1`](https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/1/)
+  — **SUCCESS**, commit `784e9179a08a9e332ad38e7478bb381007e3f83d`; the App check
+  `Jenkins / famcore` reported `success` for that SHA.
 - `main` has no required status checks configured yet; branch protection is the owner's decision.
