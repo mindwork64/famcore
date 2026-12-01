@@ -22,3 +22,6 @@ criterion/
 *.tmp
 *.bak
 .DS_Store
+
+# Local scratch space (audit artefacts, cargo cache outside the build cache)
+/.tmp/
