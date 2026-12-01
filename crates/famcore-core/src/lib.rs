@@ -14,7 +14,7 @@ use std::io::Read;
 
 use tetanes_core::patch::Patch;
 use tetanes_core::prelude::{
-    Clocked, Config, ControlDeck, HeadlessMode, NesRegion, RamState, ResetKind as CoreResetKind,
+    Clocked, Config, ControlDeck, NesRegion, RamState, ResetKind as CoreResetKind,
 };
 use tetanes_core::video::{Frame, VideoFilter};
 
@@ -123,6 +123,9 @@ pub struct Machine {
 
 impl Machine {
     /// Creates a machine with no cartridge inserted.
+    ///
+    /// Audio is generated every frame so a frontend can play it; this boundary never opens an
+    /// audio device. Headless callers may simply ignore the samples.
     #[must_use]
     pub fn new(region: Region) -> Self {
         let config = Config::default()
@@ -134,10 +137,7 @@ impl Machine {
             .with_ram_state(RamState::AllZeros)
             // Battery persistence is a FamCore data store, not an engine side effect. `None`
             // keeps every filesystem decision in the product layer.
-            .with_sram_dir(None)
-            // Audio is produced on demand; silence is not requested. This only stops the engine
-            // from mixing into the output buffer.
-            .with_headless_mode(HeadlessMode::NO_AUDIO);
+            .with_sram_dir(None);
         Self {
             deck: ControlDeck::with_config(config),
             frames: 0,
@@ -263,7 +263,8 @@ impl Machine {
     /// Replaces battery-backed RAM with `data`.
     ///
     /// The persistence layer is responsible for validating length and provenance before calling
-    /// this. Data that does not match the cartridge is rejected or ignored by the engine.
+    /// this. The engine copies `min(data.len(), battery size)` bytes: short input leaves the
+    /// remaining bytes unchanged and extra bytes are ignored.
     pub fn set_battery_ram(&mut self, data: &[u8]) {
         self.deck.set_sram(data);
     }

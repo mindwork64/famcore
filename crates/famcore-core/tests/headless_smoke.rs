@@ -97,6 +97,10 @@ fn synthetic_nrom_runs_headless_and_is_deterministic() {
 
     let frames = first.run_frames(60).expect("frames run");
     assert_eq!(frames, 60);
+    assert!(
+        !first.audio_samples().is_empty(),
+        "the boundary must generate samples for a frontend to play"
+    );
 
     let frame = first.frame_rgba();
     assert_eq!(frame.len(), FRAME_RGBA_BYTES);
