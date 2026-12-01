@@ -39,6 +39,7 @@ pub struct FamCoreApp {
     last_sequence: u64,
     updates: u64,
     smoke_frames: Option<u64>,
+    smoke_start_frames: u64,
     smoke_finished: bool,
 }
 
@@ -75,6 +76,10 @@ impl FamCoreApp {
             ),
         };
 
+        let smoke_start_frames = match &state {
+            State::Running(worker) => worker.frames(),
+            State::Failed { .. } => 0,
+        };
         let mut app = Self {
             state,
             texture: None,
@@ -89,6 +94,7 @@ impl FamCoreApp {
             last_sequence: 0,
             updates: 0,
             smoke_frames,
+            smoke_start_frames,
             smoke_finished: false,
         };
         app.apply_slot_preview(&cc.egui_ctx);
@@ -438,7 +444,9 @@ impl FamCoreApp {
                 );
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            State::Running(worker) if worker.frames() >= target => {
+            State::Running(worker)
+                if frames_since_start(worker.frames(), self.smoke_start_frames) >= target =>
+            {
                 self.smoke_finished = true;
                 SMOKE_COMPLETED.store(true, Ordering::Relaxed);
                 let stats = worker.audio_stats();
@@ -499,6 +507,10 @@ fn map_key(key: egui::Key) -> Option<Button> {
     })
 }
 
+fn frames_since_start(frames: u64, start: u64) -> u64 {
+    frames.saturating_sub(start)
+}
+
 fn region_name(region: Region) -> &'static str {
     match region {
         Region::Auto => "Auto",
@@ -550,6 +562,13 @@ mod tests {
         assert_eq!(map_key(egui::Key::X), Some(Button::A));
         assert_eq!(map_key(egui::Key::Enter), Some(Button::Start));
         assert_eq!(map_key(egui::Key::Space), None);
+    }
+
+    #[test]
+    fn smoke_frames_are_relative_to_the_resumed_state() {
+        assert_eq!(frames_since_start(122, 122), 0);
+        assert_eq!(frames_since_start(132, 122), 10);
+        assert_eq!(frames_since_start(5, 122), 0);
     }
 
     #[test]

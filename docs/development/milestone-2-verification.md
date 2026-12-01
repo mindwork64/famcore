@@ -26,11 +26,11 @@ cargo +1.88.0 build --workspace --release
 python3 scripts/dependency_inventory.py
 ```
 
-Result: all exit 0 on both toolchains. **65 tests pass, 0 failed.**
+Result: all exit 0 on both toolchains. **66 tests pass, 0 failed.**
 
 | Target | Tests |
 |---|---:|
-| `famcore-app` unit tests (CLI, region, worker, slots, auto-resume, battery, container) | 22 |
+| `famcore-app` unit tests (CLI, region, worker, slots, auto-resume, battery, container) | 23 |
 | `famcore-audio` | 7 |
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input boundary | 4 |
@@ -116,6 +116,8 @@ Codex reviewed `80dedb2` and raised four P2 findings, all fixed before the final
 7. Selecting another slot refreshes the preview from that slot's own metadata (or clears it).
 8. A failure to create the battery writer thread is published as a battery warning instead of
    presenting persistence as active.
+9. `--smoke-frames` counts frames for the current invocation, not the auto-resumed total; a
+   restored frame count can no longer produce a false successful smoke run.
 
 The earlier Jenkins PR-5 build #1 failure was a test-only race: it asserted the live frame counter
 against the moment after save rather than the slot's recorded frame. The test now pauses before

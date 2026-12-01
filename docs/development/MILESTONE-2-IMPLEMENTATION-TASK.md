@@ -122,6 +122,6 @@ that SHA. Do not start Jenkins builds manually; let normal PR discovery run. Do 
   empty/ready/corrupt states; opt-in auto-resume separate from numbered slots.
 - Mid-frame `clock_instr()` container round-trips compare frames and audio; failed loads are
   transactional.
-- Verification: 65 tests pass on Rust 1.88.0 and current stable; VM NTSC/PAL, slot save/load,
+- Verification: 66 tests pass on Rust 1.88.0 and current stable; VM NTSC/PAL, slot save/load,
   auto-resume, battery payload and ROM-mismatch rejection recorded in
   `docs/development/milestone-2-verification.md`.
