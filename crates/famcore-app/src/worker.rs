@@ -437,7 +437,14 @@ struct Runtime {
 fn run(mut rt: Runtime) {
     if let Some(battery) = &rt.battery {
         rt.last_battery = Some(rt.session.battery_ram().to_vec());
-        rt.saver = Some(BatterySaver::spawn(battery.clone()));
+        match BatterySaver::spawn(battery.clone()) {
+            Ok(saver) => rt.saver = Some(saver),
+            Err(err) => {
+                if let Ok(mut slot) = rt.battery_errors.lock() {
+                    *slot = Some(format!("battery persistence disabled: {err}"));
+                }
+            }
+        }
     }
 
     loop {

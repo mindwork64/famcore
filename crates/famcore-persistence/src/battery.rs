@@ -215,8 +215,12 @@ pub struct BatterySaver {
 
 impl BatterySaver {
     /// Starts a writer thread for `store`.
-    #[must_use]
-    pub fn spawn(store: BatteryStore) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] when the OS cannot create the writer thread; the caller can publish
+    /// that warning instead of pretending battery persistence is active.
+    pub fn spawn(store: BatteryStore) -> Result<Self, Error> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
         let (ack_tx, ack_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let errors = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -232,13 +236,16 @@ impl BatterySaver {
                     let _ = ack_tx.send(result.map_err(|err| err.to_string()));
                 }
             })
-            .ok();
-        Self {
+            .map_err(|err| Error::Io {
+                path: "battery writer thread".to_owned(),
+                detail: err.to_string(),
+            })?;
+        Ok(Self {
             tx: Some(tx),
-            join,
+            join: Some(join),
             errors,
             acks: Some(ack_rx),
-        }
+        })
     }
 
     /// Queues an image without blocking. Returns `false` when the queue was full.
@@ -364,7 +371,7 @@ mod tests {
         std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o500);
         std::fs::set_permissions(&dir, perms).expect("chmod");
 
-        let mut saver = BatterySaver::spawn(store.clone());
+        let mut saver = BatterySaver::spawn(store.clone()).expect("writer starts");
         assert!(saver.queue(vec![1; 32]));
         let failure = loop {
             if let Some(result) = saver.drain_acks().into_iter().next() {
