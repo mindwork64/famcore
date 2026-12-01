@@ -7,6 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use famcore_core::{Button, Machine, Region};
+use famcore_persistence::{RomIdentity, identify_rom};
 
 use crate::demo::demo_rom;
 
@@ -49,6 +50,15 @@ pub enum SessionError {
     /// The engine rejected the header or contents.
     #[error("could not load ROM {name}: {detail}")]
     Load { name: String, detail: String },
+    /// The engine rejected a save-state operation.
+    #[error("save state error: {0}")]
+    State(String),
+    /// The ROM header could not be identified for persistence.
+    #[error("could not identify ROM {name}: {detail}")]
+    Identity { name: String, detail: String },
+    /// The selected or detected region is not a supported FamCore mode.
+    #[error("unsupported region: {0}")]
+    Region(String),
     /// The emulation thread could not be created.
     #[error("could not start the emulation thread: {0}")]
     Thread(String),
@@ -58,6 +68,7 @@ pub enum SessionError {
 #[derive(Debug)]
 pub struct Session {
     machine: Machine,
+    identity: RomIdentity,
     paused: bool,
     frames: u64,
     error: Option<String>,
@@ -70,7 +81,7 @@ impl Session {
     ///
     /// Returns an actionable error when the file is missing, unreadable, empty, or not a valid
     /// iNES/NES 2.0 image.
-    pub fn load(source: &RomSource) -> Result<Self, SessionError> {
+    pub fn load(source: &RomSource, region: Region) -> Result<Self, SessionError> {
         let name = source.label();
         let rom = match source {
             RomSource::Demo => demo_rom(),
@@ -98,17 +109,27 @@ impl Session {
             }
         };
 
-        let mut machine = Machine::new(Region::Ntsc);
+        let identity = identify_rom(&rom).map_err(|err| SessionError::Identity {
+            name: name.clone(),
+            detail: err.to_string(),
+        })?;
+        let mut machine = Machine::new(region);
         let mut cursor = rom.as_slice();
         machine
             .load_rom(&name, &mut cursor)
-            .map_err(|err| SessionError::Load {
-                name: name.clone(),
-                detail: err.to_string(),
+            .map_err(|err| match err {
+                famcore_core::Error::UnsupportedRegion(region) => {
+                    SessionError::Region(region.to_owned())
+                }
+                other => SessionError::Load {
+                    name: name.clone(),
+                    detail: other.to_string(),
+                },
             })?;
 
         Ok(Self {
             machine,
+            identity,
             paused: false,
             frames: 0,
             error: None,
@@ -195,6 +216,80 @@ impl Session {
         self.machine.audio_samples()
     }
 
+    /// Content identity (SHA-256, mapper, submapper, battery flag).
+    #[must_use]
+    pub const fn identity(&self) -> &RomIdentity {
+        &self.identity
+    }
+
+    /// Resolved NTSC/PAL region.
+    #[must_use]
+    pub fn region(&self) -> Option<Region> {
+        self.machine.region()
+    }
+
+    /// Changes the emulated region.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Auto resolves to Dendy or the machine rejects it.
+    pub fn set_region(&mut self, region: Region) -> Result<(), SessionError> {
+        self.machine
+            .set_region(region)
+            .map_err(|err| SessionError::Region(err.to_string()))
+    }
+
+    /// Serializes the complete machine state with FamCore's audio-normalization rule.
+    ///
+    /// # Errors
+    ///
+    /// Propagates engine state errors.
+    pub fn save_state(&mut self) -> Result<Vec<u8>, SessionError> {
+        self.machine
+            .save_state()
+            .map_err(|err| SessionError::State(err.to_string()))
+    }
+
+    /// Restores a state produced by [`Session::save_state`], transactionally.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an actionable error; the machine is unchanged on failure.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), SessionError> {
+        self.machine
+            .load_state(bytes)
+            .map_err(|err| SessionError::State(err.to_string()))
+    }
+
+    /// Restores the FamCore frame counter from container metadata.
+    pub const fn set_frame_counter(&mut self, frames: u64) {
+        self.frames = frames;
+        self.machine.set_frame_counter(frames);
+    }
+
+    /// Steps one CPU instruction (test helper for mid-frame container round-trips).
+    ///
+    /// # Errors
+    ///
+    /// Propagates engine errors.
+    #[cfg(test)]
+    pub fn clock_instr(&mut self) -> Result<(), SessionError> {
+        self.machine
+            .clock_instr()
+            .map_err(|err| SessionError::State(err.to_string()))
+    }
+
+    /// Raw battery RAM, empty for a non-battery cartridge.
+    #[must_use]
+    pub fn battery_ram(&mut self) -> &[u8] {
+        self.machine.battery_ram()
+    }
+
+    /// Replaces battery RAM after exact-length validation by the persistence layer.
+    pub fn set_battery_ram(&mut self, data: &[u8]) {
+        self.machine.set_battery_ram(data);
+    }
+
     /// Sets the APU output rate to the device rate.
     ///
     /// # Errors
@@ -221,7 +316,7 @@ mod tests {
 
     #[test]
     fn pause_freezes_the_machine_and_resume_continues_it() {
-        let mut paused = Session::load(&RomSource::Demo).expect("demo loads");
+        let mut paused = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
         assert!(paused.run_frames(10));
         paused.pause();
         let frozen = hash(&mut paused);
@@ -232,7 +327,7 @@ mod tests {
         paused.resume();
         assert!(paused.run_frames(5));
 
-        let mut control = Session::load(&RomSource::Demo).expect("demo loads");
+        let mut control = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
         assert!(control.run_frames(15));
         assert_eq!(
             hash(&mut paused),
@@ -244,7 +339,7 @@ mod tests {
     #[test]
     fn missing_rom_is_reported_with_its_path() {
         let path = PathBuf::from("/nonexistent/famcore-test-missing.nes");
-        let error = Session::load(&RomSource::File(path)).unwrap_err();
+        let error = Session::load(&RomSource::File(path), Region::Ntsc).unwrap_err();
         let message = error.to_string();
         assert!(message.contains("famcore-test-missing.nes"), "{message}");
         assert!(message.contains("could not read ROM"), "{message}");
@@ -254,10 +349,13 @@ mod tests {
     fn invalid_rom_bytes_are_reported_with_the_rom_name() {
         let path = std::env::temp_dir().join(format!("famcore-invalid-{}.nes", std::process::id()));
         fs::write(&path, [0u8; 16]).expect("write fixture");
-        let error = Session::load(&RomSource::File(path.clone())).unwrap_err();
+        let error = Session::load(&RomSource::File(path.clone()), Region::Ntsc).unwrap_err();
         let _ = fs::remove_file(&path);
         let message = error.to_string();
-        assert!(message.contains("could not load ROM"), "{message}");
+        assert!(
+            message.contains("could not identify ROM") || message.contains("could not load ROM"),
+            "{message}"
+        );
         assert!(message.contains("famcore-invalid"), "{message}");
     }
 
@@ -267,7 +365,7 @@ mod tests {
         let file = fs::File::create(&path).expect("create fixture");
         file.set_len(MAX_ROM_BYTES + 1).expect("sparse size");
         drop(file);
-        let error = Session::load(&RomSource::File(path.clone())).unwrap_err();
+        let error = Session::load(&RomSource::File(path.clone()), Region::Ntsc).unwrap_err();
         let _ = fs::remove_file(&path);
         assert!(matches!(error, SessionError::TooLarge { .. }), "{error}");
     }
@@ -276,8 +374,84 @@ mod tests {
     fn empty_rom_is_rejected() {
         let path = std::env::temp_dir().join(format!("famcore-empty-{}.nes", std::process::id()));
         fs::write(&path, []).expect("write fixture");
-        let error = Session::load(&RomSource::File(path.clone())).unwrap_err();
+        let error = Session::load(&RomSource::File(path.clone()), Region::Ntsc).unwrap_err();
         let _ = fs::remove_file(&path);
         assert!(matches!(error, SessionError::Empty { .. }), "{error}");
+    }
+
+    #[test]
+    fn container_round_trip_continues_a_mid_frame_state_deterministically() {
+        use famcore_core::CORE_COMPATIBILITY;
+        use famcore_persistence::{
+            Preview, SaveState, SlotId, StateRegion, StateSummary, decode_state, encode_state,
+        };
+
+        let mut source = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo");
+        assert!(source.run_frames(2));
+        for _ in 0..250 {
+            source.clock_instr().expect("step");
+        }
+        let saved_frame = source.frames();
+        let core_state = source.save_state().expect("state");
+        let preview = Preview::from_frame(source.frame_rgba(), 256, 240).ok();
+        let state = SaveState {
+            summary: StateSummary {
+                region: StateRegion::Ntsc,
+                mapper: source.identity().mapper,
+                submapper: source.identity().submapper,
+                slot: SlotId::Manual(4),
+                frame: saved_frame,
+                timestamp: 1,
+                preview,
+            },
+            rom_sha256: source.identity().sha256,
+            core_compatibility: CORE_COMPATIBILITY.to_owned(),
+            core_state,
+        };
+        let encoded = encode_state(&state).expect("encode");
+        let decoded =
+            decode_state(&encoded, &state.rom_sha256, CORE_COMPATIBILITY).expect("decode");
+
+        source.run_frames(3);
+        let expected_frame = hash(&mut source);
+        let expected_audio = source.audio_samples().to_vec();
+
+        let mut restored = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo");
+        restored.load_state(&decoded.core_state).expect("restore");
+        restored.set_frame_counter(decoded.summary.frame);
+        assert_eq!(restored.frames(), saved_frame);
+        restored.run_frames(3);
+        assert_eq!(hash(&mut restored), expected_frame);
+        assert_eq!(restored.audio_samples(), expected_audio);
+    }
+
+    #[test]
+    fn a_corrupt_container_is_rejected_before_touching_a_machine() {
+        use famcore_core::CORE_COMPATIBILITY;
+        use famcore_persistence::{SaveState, SlotId, StateRegion, StateSummary, decode_state};
+
+        let mut session = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo");
+        assert!(session.run_frames(2));
+        let state = SaveState {
+            summary: StateSummary {
+                region: StateRegion::Ntsc,
+                mapper: session.identity().mapper,
+                submapper: session.identity().submapper,
+                slot: SlotId::Manual(0),
+                frame: session.frames(),
+                timestamp: 0,
+                preview: None,
+            },
+            rom_sha256: session.identity().sha256,
+            core_compatibility: CORE_COMPATIBILITY.to_owned(),
+            core_state: session.save_state().expect("state"),
+        };
+        let mut bytes = famcore_persistence::encode_state(&state).expect("encode");
+        bytes[30] ^= 0xFF;
+        assert!(decode_state(&bytes, &state.rom_sha256, CORE_COMPATIBILITY).is_err());
+
+        let before = hash(&mut session);
+        assert!(session.load_state(b"not a state").is_err());
+        assert_eq!(hash(&mut session), before);
     }
 }

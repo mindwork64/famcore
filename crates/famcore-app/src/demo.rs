@@ -71,6 +71,7 @@ pub const DEMO_NAME: &str = "FamCore demo (synthetic NROM)";
 mod tests {
     use crate::session::{RomSource, Session};
     use famcore_core::Button;
+    use famcore_core::Region;
 
     fn fnv1a(bytes: &[u8]) -> u64 {
         bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
@@ -84,7 +85,7 @@ mod tests {
 
     #[test]
     fn demo_animates_every_frame() {
-        let mut session = Session::load(&RomSource::Demo).expect("demo loads");
+        let mut session = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
         assert!(session.run_frames(10));
         let mut previous = hash(&mut session);
         for _ in 0..5 {
@@ -98,10 +99,10 @@ mod tests {
     #[test]
     fn every_button_changes_the_demo_frame() {
         for button in Button::ALL {
-            let mut control = Session::load(&RomSource::Demo).expect("demo loads");
+            let mut control = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
             assert!(control.run_frames(12));
 
-            let mut pressed = Session::load(&RomSource::Demo).expect("demo loads");
+            let mut pressed = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
             pressed.set_button(button, true);
             assert!(pressed.run_frames(12));
 
@@ -115,8 +116,8 @@ mod tests {
 
     #[test]
     fn demo_is_deterministic() {
-        let mut first = Session::load(&RomSource::Demo).expect("demo loads");
-        let mut second = Session::load(&RomSource::Demo).expect("demo loads");
+        let mut first = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
+        let mut second = Session::load(&RomSource::Demo, Region::Ntsc).expect("demo loads");
         assert!(first.run_frames(30));
         assert!(second.run_frames(30));
         assert_eq!(hash(&mut first), hash(&mut second));

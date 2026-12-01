@@ -74,7 +74,7 @@ pipeline {
                 fi
 
                 deps="$(cargo tree -p famcore-core --prefix none --no-dedupe)"
-                for forbidden in winit wgpu eframe egui cpal alsa rodio sdl2; do
+                for forbidden in winit wgpu eframe egui cpal alsa rodio sdl2 famcore-persistence; do
                     if printf '%s\n' "$deps" | grep -Eq "^${forbidden} v"; then
                         echo "ERROR: famcore-core must stay free of host presentation/audio crates: ${forbidden}"
                         exit 1
@@ -94,6 +94,14 @@ pipeline {
                     echo "ERROR: famcore-app must reach the engine only through famcore-core"
                     exit 1
                 fi
+
+                persistence_deps="$(cargo tree -p famcore-persistence --prefix none --no-dedupe)"
+                for forbidden in famcore-core tetanes-core egui eframe cpal winit; do
+                    if printf '%s\n' "$persistence_deps" | grep -Eq "^${forbidden} v"; then
+                        echo "ERROR: famcore-persistence must stay independent of the engine/UI/audio: ${forbidden}"
+                        exit 1
+                    fi
+                done
 
                 echo "policy checks passed"
                 '''

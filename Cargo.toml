@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/famcore-app", "crates/famcore-audio", "crates/famcore-core"]
+members = ["crates/famcore-app", "crates/famcore-audio", "crates/famcore-core", "crates/famcore-persistence"]
 resolver = "2"
 
 [workspace.package]
@@ -14,6 +14,7 @@ publish = false
 # without recording a new decision; see docs/architecture/adr/ADR-001-core-strategy.md.
 tetanes-core = { version = "=1.0.0", default-features = false }
 thiserror = "2.0"
+sha2 = "=0.11.3"
 
 # eframe 0.37 requires rustc 1.95, which conflicts with the mandated MSRV 1.88.0.
 # 0.33.0 is the newest release that declares rust-version 1.88; see
