@@ -14,12 +14,17 @@ use famcore_core::{Button, FRAME_HEIGHT, FRAME_WIDTH};
 
 use crate::session::{RomSource, Session};
 
-/// One NTSC frame at 60.0988 Hz, rounded to integer nanoseconds.
-const NTSC_FRAME: Duration = Duration::from_nanos(16_666_667);
+/// One NTSC NES frame: 1 / 60.0988 Hz, rounded to integer nanoseconds.
+///
+/// This is host presentation pacing only. The emulated console clock remains the engine's.
+const NTSC_FRAME: Duration = Duration::from_nanos(16_639_267);
 
 /// Set when a `--smoke-frames` run could not load or run its ROM. `main` turns this into a
 /// non-zero process status; a window that closes is not by itself a passing smoke run.
 pub static SMOKE_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Set when a `--smoke-frames` run actually reached its frame target.
+pub static SMOKE_COMPLETED: AtomicBool = AtomicBool::new(false);
 
 enum State {
     Running(Box<Session>),
@@ -337,6 +342,7 @@ impl FamCoreApp {
             }
             State::Running(session) if session.frames() >= target => {
                 self.smoke_finished = true;
+                SMOKE_COMPLETED.store(true, Ordering::Relaxed);
                 let stats = self
                     .audio
                     .as_ref()

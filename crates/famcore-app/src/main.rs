@@ -120,12 +120,17 @@ fn main() -> ExitCode {
 
     let source = options.source;
     let smoke_frames = options.smoke_frames;
+    let smoke_requested = smoke_frames.is_some();
     let result = eframe::run_native(
         "FamCore",
         native_options,
         Box::new(move |cc| Ok(Box::new(app::FamCoreApp::new(cc, source, smoke_frames)))),
     );
     match result {
+        Ok(()) if smoke_requested && !app::SMOKE_COMPLETED.load(Ordering::Relaxed) => {
+            eprintln!("FAMCORE_SMOKE failed: frame target not reached");
+            ExitCode::FAILURE
+        }
         Ok(()) if app::SMOKE_FAILED.load(Ordering::Relaxed) => ExitCode::FAILURE,
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
