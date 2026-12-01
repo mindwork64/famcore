@@ -12,6 +12,7 @@
 
 use std::io::Read;
 
+use tetanes_core::input::{JoypadBtn, Player};
 use tetanes_core::patch::Patch;
 use tetanes_core::prelude::{
     Clocked, Config, ControlDeck, NesRegion, RamState, ResetKind as CoreResetKind,
@@ -74,6 +75,63 @@ pub struct RomInfo {
     pub battery_backed: bool,
 }
 
+/// Highest APU output rate this boundary accepts.
+///
+/// Eight times 48 kHz is comfortably above any consumer output device and keeps the APU's sample
+/// buffer allocation bounded if a caller supplies an absurd value.
+pub const MAX_AUDIO_SAMPLE_RATE: f32 = 384_000.0;
+
+/// A Player 1 controller button, named by FamCore rather than by the engine.
+///
+/// The order matches the console's serial shift order, so [`Button::ALL`] is also the order in
+/// which a controller transmits its state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Button {
+    /// A button.
+    A,
+    /// B button.
+    B,
+    /// Select.
+    Select,
+    /// Start.
+    Start,
+    /// D-pad up.
+    Up,
+    /// D-pad down.
+    Down,
+    /// D-pad left.
+    Left,
+    /// D-pad right.
+    Right,
+}
+
+impl Button {
+    /// Every Player 1 button, in controller shift order.
+    pub const ALL: [Self; 8] = [
+        Self::A,
+        Self::B,
+        Self::Select,
+        Self::Start,
+        Self::Up,
+        Self::Down,
+        Self::Left,
+        Self::Right,
+    ];
+
+    const fn as_core(self) -> JoypadBtn {
+        match self {
+            Self::A => JoypadBtn::A,
+            Self::B => JoypadBtn::B,
+            Self::Select => JoypadBtn::Select,
+            Self::Start => JoypadBtn::Start,
+            Self::Up => JoypadBtn::Up,
+            Self::Down => JoypadBtn::Down,
+            Self::Left => JoypadBtn::Left,
+            Self::Right => JoypadBtn::Right,
+        }
+    }
+}
+
 /// Reset strength.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reset {
@@ -108,6 +166,10 @@ pub enum Error {
     /// unchanged when this is returned.
     #[error("save state could not be loaded: {0}")]
     LoadState(String),
+    /// The requested APU output sample rate is not finite, not positive, or above
+    /// [`MAX_AUDIO_SAMPLE_RATE`].
+    #[error("invalid audio sample rate: {0}")]
+    InvalidSampleRate(f32),
 }
 
 /// A headless FamCore machine.
@@ -252,6 +314,46 @@ impl Machine {
         self.deck
             .load_state(bytes)
             .map_err(|err| Error::LoadState(err.to_string()))
+    }
+
+    /// Presses or releases a Player 1 button.
+    ///
+    /// This is the product-facing input API; engine input types stay inside this crate.
+    pub fn set_player_one_button(&mut self, button: Button, pressed: bool) {
+        self.deck
+            .joypad_mut(Player::One)
+            .set_button(button.as_core(), pressed);
+    }
+
+    /// Reports whether a Player 1 button is currently held.
+    #[must_use]
+    pub fn player_one_button(&self, button: Button) -> bool {
+        self.deck
+            .joypad(Player::One)
+            .button(button.as_core().into())
+    }
+
+    /// Releases every Player 1 button. Call on focus loss and when pausing so no input sticks.
+    pub fn release_player_one_buttons(&mut self) {
+        for button in Button::ALL {
+            self.set_player_one_button(button, false);
+        }
+    }
+
+    /// Sets the APU output sample rate to the rate negotiated with the audio device.
+    ///
+    /// This changes how many samples a frame produces, never the console clock or frame timing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidSampleRate`] for NaN, infinities, zero, negative values and rates
+    /// above [`MAX_AUDIO_SAMPLE_RATE`]. The machine is unchanged in that case.
+    pub fn set_audio_sample_rate(&mut self, sample_rate: f32) -> Result<(), Error> {
+        if !sample_rate.is_finite() || sample_rate <= 0.0 || sample_rate > MAX_AUDIO_SAMPLE_RATE {
+            return Err(Error::InvalidSampleRate(sample_rate));
+        }
+        self.deck.set_sample_rate(sample_rate);
+        Ok(())
     }
 
     /// The cartridge's battery-backed RAM, empty when the cartridge has no battery.

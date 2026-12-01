@@ -1,0 +1,4 @@
+# Keep dependency resolution inside the declared MSRV (1.88) instead of selecting
+# crates that require a newer compiler. Supported by Cargo 1.84+.
+[resolver]
+incompatible-rust-versions = "fallback"

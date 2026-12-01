@@ -4,67 +4,84 @@ Last updated: 2026-12-01.
 
 ## Milestone
 
-**Milestone 0 — repository and architecture foundation: complete** (pending Jenkins build and
-GitHub App check verification on the milestone branch; see "CI").
+**Milestone 1 — playable desktop vertical slice: implemented and locally verified.** Jenkins and
+the GitHub App check are recorded after the pull-request build.
 
-Base: `main` at `7147ccbb26c2a1e410d5bde4e9e2fbf9a6228970`.
-Work branch: `milestone-0-foundation`.
+- Base: `main` at `54d65bf3a009fb053d0264b911ac507d50c62247`.
+- Branch: `milestone-1-egui-vertical-slice`.
+- M0 (ADR-001, core boundary, Jenkins) is merged on `main`.
 
-## Completed
+## Implemented
 
-- Repository and workspace audit; existing docs, `.gitignore` and local `.env` preserved.
-- ADR-001: adopt pinned `tetanes-core` 1.0.0 (`=1.0.0`, checksum
-  `36cc59c9090c75eb9fe4e80c8e7148143d4a2d2c3139af85627f25da2f46b38b`). Evidence, risks and
-  rollback triggers are in `docs/architecture/adr/ADR-001-core-strategy.md`.
-- Rust workspace with one real crate: `crates/famcore-core` (headless boundary). Five headless
-  tests cover synthetic NROM loading, deterministic frames, save-state round-trip, rejected-state
-  atomicity and battery RAM.
-- Factual dependency licence inventory (`docs/development/dependency-inventory.md`) generated from
-  `Cargo.lock` with `scripts/dependency_inventory.py`.
-- Root `Jenkinsfile` and GitHub Branch Source job `famcore`.
+- `famcore-core`: FamCore-owned `Button` (A/B/Select/Start/Up/Down/Left/Right), Player 1
+  press/release, release-all, button state query and a validated APU sample-rate setter.
+- `famcore-audio`: CPAL 0.18.2 output, explicit `play()`, a fixed 250 ms `rtrb` SPSC queue
+  (12,000 samples at 48 kHz), mono→all-channels conversion, F32/F64/I8/I16/I32/U8/U16 support,
+  underrun silence, newest-sample overrun drop, pause silence and relaxed-atomic counters. No
+  dependency on the engine or egui.
+- `famcore-app`: eframe 0.33.0 with the Glow renderer, 256×240 integer-scaled view, persistent
+  texture, Play/Pause/Resume, visible running state, renderer/GL strings, NTSC/frame/audio
+  diagnostics, keyboard input, focus-loss release, actionable ROM errors, silent fallback when no
+  audio device exists, `--demo`, optional raw `.nes` path and `--smoke-frames` test aid.
+- Synthetic NROM demo generated from source. An NMI handler runs once per vblank, animates one
+  palette entry every frame and maps D-pad/scroll, A/B palette, Start backdrop and Select
+  greyscale. No third-party ROM or artwork.
+- Pacing: one NTSC frame per host deadline; late repaints drop deadlines, never emulated cycles.
 
-## Verification (local)
+## Not implemented (out of Milestone 1 scope)
 
-- `cargo fmt --all -- --check` — pass.
-- `cargo clippy --workspace --all-targets --all-features -- -D warnings` — pass.
-- `cargo test --workspace --all-features` — 5 passed.
-- `cargo build --workspace --release` — pass.
-- Upstream publish-crate audit: `cargo test --all-features --locked` in `tetanes-core-1.0.0` —
-  655 passed, 4 failed (missing application ROM fixtures, not shipped in the crate).
+ZIP loading, library, settings hierarchy, save slots, cheats, debugger, gamepad mapping, rewind
+and the full v1.0 UI.
+
+## Verification
+
+Detailed commands and outputs: [milestone-1-verification.md](development/milestone-1-verification.md).
+
+| Gate | Rust 1.88.0 | Current stable 1.99.1 |
+|---|---|---|
+| `cargo fmt --all -- --check` | pass | pass |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass | pass |
+| `cargo test --workspace --all-features` | 28 passed | 28 passed |
+| `cargo build --workspace --release` | pass | pass |
+| `scripts/dependency_inventory.py` | exit 0, 336 registry packages | — |
+
+Software GL: local Xvfb and the legacy VM both render through Mesa llvmpipe (OpenGL 4.5/4.6
+compatibility). The VM GUI was captured at 960×720 with the renderer string in the window.
+
+Legacy VM (`eqvirt`, KVM on the Ryzen host, Core 2 Duo T7700 CPUID profile, 1961 MiB RAM):
+180-frame smoke exit 0, RSS 124,756 KiB, audio stream opened at 48 kHz stereo F32; pause froze the
+frame at 295 and resume continued to 357. **Physical Core 2 Duo performance is unverified; KVM is
+not evidence for it.** Audible audio output is unverified.
 
 ## CI
 
 - Jenkins: `famcore` multibranch pipeline, GitHub Branch Source, credential
   `github-app-mindwork64`, check name `Jenkins / famcore`, PRs built at the head revision.
-- Branch build #1: SUCCESS at `784e9179a08a9e332ad38e7478bb381007e3f83d`
-  (<https://jenkins.aeroflot2.ru/job/famcore/job/milestone-0-foundation/1/>).
-- PR #1 build #4: SUCCESS at `1d81e32b61c272a3e3b5ad73b7d4a9d0f2d8eaab` (audio-boundary fix
-  from review), with the App check `Jenkins / famcore` = `success`
-  (<https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/4/>).
-- Codex re-review of `1d81e32` completed with no findings.
-- The current PR head, including this state update, is verified by its own PR build; the PR
-  carries the live URL and check result.
+- Milestone 1 build URL and exact-SHA check result are recorded in the pull request.
+- Jenkins now also checks that `famcore-audio` stays free of the engine/UI, that `famcore-app`
+  does not depend on `tetanes-core` directly, and that the release binary runs `--help`.
 
 ## Decisions
 
-- Engine behind `famcore-core` only; stable `tetanes-core` API for now.
-- The boundary always generates audio samples (no device) so a frontend can play them; a
-  regression test asserts this.
-- `RamState::AllZeros` and an explicit region are set at machine construction. `Config::default()`
-  is randomising and must never be used directly.
-- No frontend, renderer, audio or persistence crate yet; do not add placeholders.
-- No FamCore licence file until the owner decides (ADR-011).
+- **ADR-002:** eframe 0.33.0 (not 0.37.0) because 0.37 declares Rust 1.95 and the mandated MSRV is
+  1.88. Glow only, no wgpu.
+- **ADR-003:** CPAL + rtrb, bounded 250 ms queue, drop-newest overrun, silence on underrun, no
+  allocation/locking/logging in the callback.
+- The demo is NMI-driven so input and animation update exactly once per frame during vblank.
+- egui 0.33 exposes only a combined Shift modifier, so either Shift acts as Select; splitting
+  left/right requires a newer UI stack and is recorded in ADR-002.
 
 ## Open items / risks
 
-- Legacy Core 2 Duo performance is unmeasured.
-- Upstream `unstable` API is outside semver; enabling it requires the exact pin.
-- Embedded `game_db.dat` and upstream test fixtures have undocumented provenance; do not
-  redistribute them.
-- `option-ext` (via `dirs`) is MPL-2.0; consumed unmodified, notice must be preserved.
+- Physical Core 2 Duo performance and memory are unmeasured (VM is KVM).
+- Audio underruns occur on the VM when frame production is late; the counter makes it visible.
+- No resampling is implemented; the APU is retuned to the device rate, never the console clock.
+- The 250 ms queue adds latency; tune only with measurements.
+- `option-ext` (MPL-2.0) notice obligation remains; see the dependency inventory.
+- FamCore licence is still undecided (ADR-011); no licence file is added.
 
 ## Next milestone
 
-Milestone 1 — core vertical slice: a minimal `famcore-app` binary and egui shell that opens a
-synthetic/homebrew ROM, runs NTSC frames deterministically, presents the framebuffer, pauses and
-resumes, and accepts basic input. Audio path follows with a bounded, allocation-free callback.
+Milestone 2 — machine loop and persistence: NTSC/PAL handling, battery RAM with atomic writes,
+FamCore-owned versioned save states with slots/previews/auto-resume, and deterministic
+mid-frame round-trip tests.
