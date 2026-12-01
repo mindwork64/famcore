@@ -176,6 +176,12 @@ impl AudioOutput {
         self.stats.snapshot()
     }
 
+    /// A handle for reading the counters from another thread.
+    #[must_use]
+    pub fn stats_handle(&self) -> Arc<AudioStats> {
+        Arc::clone(&self.stats)
+    }
+
     /// Pauses or resumes output. While paused the callback writes silence and does not count
     /// underruns. Pausing also requests a queue flush so resuming does not replay samples that
     /// were produced before the pause.

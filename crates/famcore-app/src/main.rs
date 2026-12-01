@@ -3,6 +3,7 @@
 mod app;
 mod demo;
 mod session;
+mod worker;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -114,7 +115,11 @@ fn main() -> ExitCode {
             .with_min_inner_size([640.0, 480.0])
             .with_title("FamCore"),
         renderer: eframe::Renderer::Glow,
-        vsync: true,
+        // NTSC is 60.0988 Hz, not a monitor's 60.000 Hz. Blocking on swap interval would cap
+        // updates below the emulated frame rate and slowly drain the audio queue. The loop is
+        // paced by the monotonic NTSC deadline instead; the compositor may drop a presentation
+        // frame, which never changes emulated cycles.
+        vsync: false,
         ..Default::default()
     };
 

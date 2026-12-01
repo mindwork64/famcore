@@ -24,11 +24,11 @@ cargo +1.88.0 test --workspace --all-features
 cargo +1.88.0 build --workspace --release
 ```
 
-Result: all exit 0. Tests: 30 passed, 0 failed.
+Result: all exit 0. Tests: 31 passed, 0 failed.
 
 | Target | Tests |
 |---|---:|
-| `famcore-app` unit tests (CLI, key map, session, demo) | 14 |
+| `famcore-app` unit tests (CLI, key map, session, demo, worker) | 15 |
 | `famcore-audio` unit tests (queue, overrun, underrun, pause, flush, conversion) | 7 |
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input/audio-rate boundary | 4 |
@@ -57,7 +57,26 @@ present in the Linux graph. FamCore's own licence remains undecided and no licen
 
 ## Gates on current stable
 
-Same four commands on rustc 1.99.1; all exit 0 and the same 30 tests pass.
+Same four commands on rustc 1.99.1; all exit 0 and the same 31 tests pass.
+
+## Sustained pacing and audio queue (owner review)
+
+Single-threaded presentation previously produced exactly one frame per UI update. With VSync and
+a 60.000 Hz display this capped production below NTSC 60.0988 Hz and slowly drained the audio
+queue. Presentation and production are now decoupled: a dedicated emulation/audio thread owns the
+monotonic deadline and the UI only presents the newest frame.
+
+Local Xvfb, 12,000 frames (well beyond the ~150 s drain window cited in review):
+
+```text
+FAMCORE_SMOKE frames=12000 updates=11995 ... underruns=1046 overruns=0 rss_kb=129340
+elapsed=199.80 s
+```
+
+- Expected 12,000 × 16,639,267 ns = 199.67 s, plus ~0.13 s startup: pacing is on target.
+- Underruns are startup-dominated and do not grow with session length (600 frames: 165;
+  1,200: 782; 12,000: 1,046). Overruns: 0.
+- The display skipped 5 of 12,000 published frames; emulation was unaffected.
 
 ## Software GL smoke — local Xvfb
 
@@ -85,18 +104,20 @@ GL: `llvmpipe (LLVM 22.1.8, 128 bits)`, OpenGL `4.6 (Core Profile) Mesa 26.2.4-1
 
 ### Headless smoke
 
-Binary copied to the VM and run against its X server:
+Final worker-thread binary copied to the VM and run against its X server:
 
 ```text
 FAMCORE_SMOKE renderer="llvmpipe (LLVM 22.1.8, 128 bits)"
   gl="4.6 (Core Profile) Mesa 26.2.4-1ubuntu1"
-  frames=180 rom="FamCore demo (synthetic NROM)" paused=false
-  audio="Audio: 48000 Hz, 2 ch, F32" rate=48000 underruns=22125 overruns=0 rss_kb=124756
+  frames=600 updates=563 rom="FamCore demo (synthetic NROM)" paused=false
+  audio="Audio: 48000 Hz, 2 ch, F32" rate=48000 underruns=2772 overruns=0 rss_kb=121300
 ```
 
 - Exit status: 0. The window closed through `ViewportCommand::Close`.
-- VM RAM before: 494 MiB used; after: 493 MiB used (no observable leak at this scale).
-- App RSS: 124,756 KiB ≈ 122 MiB.
+- VM RAM before: 509 MiB used; after: 509 MiB used.
+- App RSS: 121,300 KiB ≈ 118 MiB.
+- The display skipped 37 of 600 published frames (`updates=563`); emulation and audio production
+  were unaffected.
 - Audio device: CPAL opened Intel HDA at 48 kHz, stereo F32. **Audible output was not verified**
   (remote session; no listening test).
 
@@ -106,11 +127,10 @@ Because the VM's lightdm session was locked and its password is not available, t
 a private `:99` Xvfb display *inside the VM*, still using the VM's Mesa llvmpipe. Screenshots were
 taken with `xwd` and input driven with `xdotool`.
 
-- Running state: frame 354, NTSC 60.0988 Hz, frame time 2.50 ms, queue 12000, audio 48 kHz/stereo.
-- Click Pause: label changes to **Resume**, state **Paused**, frame stays at **295** while
-  screenshots are taken.
-- Tab + Return on the focused button: state **Running**, frame advances to **357** — resume
-  continues from the paused state rather than restarting.
+- Running state: NTSC 60.0988 Hz, queue 12000, audio 48 kHz/stereo.
+- Click Pause: label changes to **Resume**, state **Paused**, frame freezes at **296**.
+- Click Resume: state **Running**, frame advances to **358** — resume continues from the paused
+  state rather than restarting.
 - Key `X` (A button) press/release was delivered to the window; unit tests independently prove all
   eight mappings change deterministic output.
 

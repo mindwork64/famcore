@@ -44,6 +44,18 @@ eframe = { version = "=0.33.0", default-features = false, features = [
 - Mesa's software path is used with `LIBGL_ALWAYS_SOFTWARE=1`; this is OpenGL on llvmpipe, not a
   pure-Rust CPU rasteriser.
 
+## Pacing and VSync
+
+The emulation schedule lives on a dedicated `famcore-emulation` thread. It advances one NTSC
+frame per monotonic deadline (1 / 60.0988 Hz = 16,639,267 ns), pushes that frame's APU samples
+into the bounded audio queue, and publishes the newest RGBA frame. The egui thread only presents
+the latest published frame.
+
+Swap-interval VSync is therefore **disabled**: a 60.000 Hz monitor would otherwise cap the UI
+(and, in an earlier single-threaded design, the producer) below 60.0988 Hz and slowly drain the
+audio queue. With the producer decoupled, a slow display can skip presentation frames but cannot
+slow the console or audio. Presentation pacing is host-only and never changes emulated cycles.
+
 ## Consequences
 
 - The workspace compiles and passes all gates on Rust 1.88.0, satisfying the product MSRV.

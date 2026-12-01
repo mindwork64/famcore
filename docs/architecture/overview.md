@@ -46,7 +46,9 @@ Actions workflow is added.
 
 ## Presentation and audio rules
 
-- One NTSC frame per host deadline; a late repaint drops deadlines, never emulated cycles.
+- A dedicated emulation/audio thread owns virtual time and produces one NTSC frame per monotonic
+  deadline; the UI presents the newest frame and may skip presentation frames.
+- Swap-interval VSync is disabled so a 60.000 Hz display cannot cap the 60.0988 Hz producer.
 - The framebuffer is uploaded to one persistent egui texture only when a frame completes.
 - Audio samples cross a fixed 250 ms `rtrb` queue; the callback converts and writes only, and a
   full queue drops the newest samples while an empty one writes silence.

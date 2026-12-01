@@ -49,13 +49,15 @@ pub enum SessionError {
     /// The engine rejected the header or contents.
     #[error("could not load ROM {name}: {detail}")]
     Load { name: String, detail: String },
+    /// The emulation thread could not be created.
+    #[error("could not start the emulation thread: {0}")]
+    Thread(String),
 }
 
 /// A running (or paused) emulation session.
 #[derive(Debug)]
 pub struct Session {
     machine: Machine,
-    rom_name: String,
     paused: bool,
     frames: u64,
     error: Option<String>,
@@ -107,7 +109,6 @@ impl Session {
 
         Ok(Self {
             machine,
-            rom_name: name,
             paused: false,
             frames: 0,
             error: None,
@@ -162,12 +163,6 @@ impl Session {
     #[must_use]
     pub const fn frames(&self) -> u64 {
         self.frames
-    }
-
-    /// The loaded ROM's label.
-    #[must_use]
-    pub fn rom_name(&self) -> &str {
-        &self.rom_name
     }
 
     /// A fatal emulation error, if one occurred.

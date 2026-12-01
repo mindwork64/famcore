@@ -26,7 +26,9 @@ the GitHub App check are recorded after the pull-request build.
 - Synthetic NROM demo generated from source. An NMI handler runs once per vblank, animates one
   palette entry every frame and maps D-pad/scroll, A/B palette, Start backdrop and Select
   greyscale. No third-party ROM or artwork.
-- Pacing: one NTSC frame per host deadline; late repaints drop deadlines, never emulated cycles.
+- Pacing: a dedicated emulation/audio thread advances one NTSC frame (60.0988 Hz) per monotonic
+  deadline and publishes the newest frame; the egui thread presents the latest frame and can skip
+  presentation frames. VSync is disabled so a 60.000 Hz display cannot starve the producer.
 
 ## Not implemented (out of Milestone 1 scope)
 
@@ -41,7 +43,7 @@ Detailed commands and outputs: [milestone-1-verification.md](development/milesto
 |---|---|---|
 | `cargo fmt --all -- --check` | pass | pass |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | pass | pass |
-| `cargo test --workspace --all-features` | 30 passed | 30 passed |
+| `cargo test --workspace --all-features` | 31 passed | 31 passed |
 | `cargo build --workspace --release` | pass | pass |
 | `scripts/dependency_inventory.py` | exit 0, 336 registry packages | — |
 
@@ -49,9 +51,10 @@ Software GL: local Xvfb and the legacy VM both render through Mesa llvmpipe (Ope
 compatibility). The VM GUI was captured at 960×720 with the renderer string in the window.
 
 Legacy VM (`eqvirt`, KVM on the Ryzen host, Core 2 Duo T7700 CPUID profile, 1961 MiB RAM):
-180-frame smoke exit 0, RSS 124,756 KiB, audio stream opened at 48 kHz stereo F32; pause froze the
-frame at 295 and resume continued to 357. **Physical Core 2 Duo performance is unverified; KVM is
-not evidence for it.** Audible audio output is unverified.
+600-frame smoke exit 0, RSS 121,300 KiB, audio stream opened at 48 kHz stereo F32; pause froze the
+frame at 296 and resume continued to 358. Sustained local test: 12,000 frames in 199.80 s with
+startup-dominated underruns (1,046) and zero overruns. **Physical Core 2 Duo performance is
+unverified; KVM is not evidence for it.** Audible audio output is unverified.
 
 ## CI
 
@@ -68,6 +71,8 @@ not evidence for it.** Audible audio output is unverified.
 - **ADR-003:** CPAL + rtrb, bounded 250 ms queue, drop-newest overrun, silence on underrun, no
   allocation/locking/logging in the callback.
 - The demo is NMI-driven so input and animation update exactly once per frame during vblank.
+- Presentation and production are decoupled: the worker thread owns the machine, pacing and audio,
+  and the UI thread never blocks it.
 - egui 0.33 exposes only a combined Shift modifier, so either Shift acts as Select; splitting
   left/right requires a newer UI stack and is recorded in ADR-002.
 
