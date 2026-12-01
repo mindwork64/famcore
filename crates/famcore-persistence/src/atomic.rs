@@ -59,22 +59,42 @@ pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), Error> {
 ///
 /// Returns whether a backup was written. A backup failure is returned to the caller so it can
 /// refuse to overwrite the last good file.
-pub(crate) fn backup_existing(path: &Path) -> Result<bool, Error> {
-    if !path.exists() {
+pub(crate) fn backup_existing(path: &Path, limit: usize) -> Result<bool, Error> {
+    let Some(data) = read_optional_bounded(path, limit)? else {
         return Ok(false);
-    }
-    let data = fs::read(path).map_err(|err| io(path, &err))?;
+    };
     atomic_write(&backup_path(path), &data)?;
     Ok(true)
 }
 
 /// Reads a file, returning `None` when it does not exist.
-pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    match fs::read(path) {
-        Ok(data) => Ok(Some(data)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(io(path, &err)),
+///
+/// The size is checked before the read so a corrupt/oversized file cannot allocate past the
+/// format's bound; the post-read check covers a file that grows between metadata and read.
+pub(crate) fn read_optional_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Error> {
+    let limit_u64 = u64::try_from(limit).unwrap_or(u64::MAX);
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            if metadata.len() > limit_u64 {
+                return Err(Error::TooLarge {
+                    what: "persistence file",
+                    size: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
+                    limit,
+                });
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io(path, &err)),
     }
+    let data = fs::read(path).map_err(|err| io(path, &err))?;
+    if data.len() > limit {
+        return Err(Error::TooLarge {
+            what: "persistence file",
+            size: data.len(),
+            limit,
+        });
+    }
+    Ok(Some(data))
 }
 
 #[cfg(test)]
@@ -113,7 +133,7 @@ mod tests {
         let dir = temp_dir("backup");
         let path = dir.join("save.bin");
         atomic_write(&path, b"good").expect("write");
-        assert!(backup_existing(&path).expect("backup"));
+        assert!(backup_existing(&path, 1024).expect("backup"));
         atomic_write(&path, b"new").expect("replace");
         assert_eq!(fs::read(&path).expect("read"), b"new");
         assert_eq!(fs::read(dir.join("save.bin.bak")).expect("backup"), b"good");

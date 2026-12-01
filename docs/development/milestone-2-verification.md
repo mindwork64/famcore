@@ -26,7 +26,7 @@ cargo +1.88.0 build --workspace --release
 python3 scripts/dependency_inventory.py
 ```
 
-Result: all exit 0 on both toolchains. **66 tests pass, 0 failed.**
+Result: all exit 0 on both toolchains. **68 tests pass, 0 failed.**
 
 | Target | Tests |
 |---|---:|
@@ -35,7 +35,7 @@ Result: all exit 0 on both toolchains. **66 tests pass, 0 failed.**
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input boundary | 4 |
 | `famcore-core` region/stepping | 4 |
-| `famcore-persistence` | 23 |
+| `famcore-persistence` | 25 |
 
 Dependency inventory: 343 registry packages, all with declared licence expressions. New direct
 dependency `sha2 0.11.3` (MIT OR Apache-2.0), MSRV 1.88. `option-ext` MPL-2.0 remains via `dirs`
@@ -118,6 +118,8 @@ Codex reviewed `80dedb2` and raised four P2 findings, all fixed before the final
    presenting persistence as active.
 9. `--smoke-frames` counts frames for the current invocation, not the auto-resumed total; a
    restored frame count can no longer produce a false successful smoke run.
+10. Persistence files are size-checked before `fs::read`, so an oversized corrupt/replaced file
+    cannot allocate past the format bound (covered for battery and state files).
 
 The earlier Jenkins PR-5 build #1 failure was a test-only race: it asserted the live frame counter
 against the moment after save rather than the slot's recorded frame. The test now pauses before

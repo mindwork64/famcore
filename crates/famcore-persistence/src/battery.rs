@@ -7,11 +7,19 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::atomic::{atomic_write, backup_existing, read_optional};
+use crate::atomic::{atomic_write, backup_existing, read_optional_bounded};
 use crate::{Error, RomIdentity};
 
 const BATTERY_MAGIC: [u8; 8] = *b"FCRAM\0\0\0";
 const BATTERY_VERSION: u16 = 1;
+const BATTERY_HEADER_LEN: usize = 8 + 2 + 2 + 32 + 4;
+const BATTERY_CHECKSUM_LEN: usize = 32;
+
+fn battery_file_limit(expected_len: usize) -> usize {
+    BATTERY_HEADER_LEN
+        .saturating_add(expected_len)
+        .saturating_add(BATTERY_CHECKSUM_LEN)
+}
 
 /// Result of loading battery RAM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +70,7 @@ impl BatteryStore {
     #[must_use]
     pub fn load(&self) -> BatteryLoad {
         let mut warnings = Vec::new();
-        match read_optional(&self.path) {
+        match read_optional_bounded(&self.path, battery_file_limit(self.expected_len)) {
             Ok(Some(bytes)) => match decode(&bytes, &self.sha256, self.expected_len) {
                 Ok(data) => {
                     return BatteryLoad {
@@ -77,7 +85,7 @@ impl BatteryStore {
         }
 
         let backup = self.path.with_extension("srm.bak");
-        match read_optional(&backup) {
+        match read_optional_bounded(&backup, battery_file_limit(self.expected_len)) {
             Ok(Some(bytes)) => match decode(&bytes, &self.sha256, self.expected_len) {
                 Ok(data) => {
                     warnings.push(format!("restored battery backup {}", backup.display()));
@@ -125,10 +133,11 @@ impl BatteryStore {
         // Only back up a primary that is still valid. Copying a corrupt primary over a good
         // backup would destroy the last known good image. An unexpected read error means we
         // cannot prove the primary is safe to replace, so refuse to write over it.
-        match read_optional(&self.path) {
+        let limit = battery_file_limit(self.expected_len);
+        match read_optional_bounded(&self.path, limit) {
             Ok(Some(existing)) => {
                 if decode(&existing, &self.sha256, self.expected_len).is_ok() {
-                    backup_existing(&self.path)?;
+                    backup_existing(&self.path, limit)?;
                 }
             }
             Ok(None) => {}
@@ -158,8 +167,8 @@ fn encode(data: &[u8], sha256: &[u8; 32]) -> Result<Vec<u8>, Error> {
 }
 
 fn decode(bytes: &[u8], expected_sha: &[u8; 32], expected_len: usize) -> Result<Vec<u8>, Error> {
-    const HEADER: usize = 8 + 2 + 2 + 32 + 4;
-    const CHECKSUM: usize = 32;
+    const HEADER: usize = BATTERY_HEADER_LEN;
+    const CHECKSUM: usize = BATTERY_CHECKSUM_LEN;
     if bytes.len() < HEADER + CHECKSUM {
         return Err(Error::Format("battery save is truncated".to_owned()));
     }
@@ -358,6 +367,30 @@ mod tests {
         let loaded = store.load();
         assert_eq!(loaded.data, Some(vec![1; 32]));
         assert!(loaded.warning.unwrap_or_default().contains("backup"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn oversized_battery_file_is_rejected_before_allocation() {
+        let root = temp_root("oversized");
+        let store = BatteryStore::new(&root, &identity(true), 32);
+        std::fs::create_dir_all(store.path().parent().expect("parent")).expect("dirs");
+        let limit = battery_file_limit(32);
+        let file = std::fs::File::create(store.path()).expect("create");
+        file.set_len((limit + 1) as u64).expect("sparse size");
+        drop(file);
+
+        let loaded = store.load();
+        assert!(loaded.data.is_none());
+        assert!(loaded.warning.unwrap_or_default().contains("too large"));
+        assert!(
+            store.save(&[1; 32]).is_err(),
+            "oversized primary must not be replaced"
+        );
+        assert_eq!(
+            std::fs::metadata(store.path()).expect("metadata").len(),
+            (limit + 1) as u64
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

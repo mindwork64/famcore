@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::atomic::{atomic_write, backup_existing, read_optional};
-use crate::state::{SaveState, SlotId, StateSummary, decode_state, encode_state};
+use crate::atomic::{atomic_write, backup_existing, read_optional_bounded};
+use crate::state::{MAX_STATE_BYTES, SaveState, SlotId, StateSummary, decode_state, encode_state};
 use crate::{Error, RomIdentity};
 
 /// A decoded state plus any recoverable warning from loading it.
@@ -78,10 +78,10 @@ impl StateStore {
         }
         let path = self.slot_path(state.summary.slot)?;
         if matches!(state.summary.slot, SlotId::Manual(_)) {
-            match read_optional(&path) {
+            match read_optional_bounded(&path, STATE_FILE_LIMIT) {
                 Ok(Some(existing)) => {
                     if decode_state(&existing, &self.sha256, &state.core_compatibility).is_ok() {
-                        backup_existing(&path)?;
+                        backup_existing(&path, STATE_FILE_LIMIT)?;
                     }
                 }
                 Ok(None) => {}
@@ -103,7 +103,7 @@ impl StateStore {
         let path = self.slot_path(slot)?;
         let backup = backup_path(&path);
         let mut primary_error = None;
-        let primary = match read_optional(&path) {
+        let primary = match read_optional_bounded(&path, STATE_FILE_LIMIT) {
             Ok(primary) => primary,
             Err(err) => {
                 primary_error = Some(err);
@@ -122,7 +122,7 @@ impl StateStore {
             }
         }
 
-        match read_optional(&backup) {
+        match read_optional_bounded(&backup, STATE_FILE_LIMIT) {
             Ok(Some(bytes)) => match decode_state(&bytes, &self.sha256, core_compatibility) {
                 Ok(state) => Ok(LoadedState {
                     state,
@@ -164,6 +164,8 @@ impl StateStore {
         std::array::from_fn(|slot| self.status(SlotId::Manual(slot as u8), core_compatibility))
     }
 }
+
+const STATE_FILE_LIMIT: usize = MAX_STATE_BYTES + 32;
 
 fn backup_path(path: &Path) -> PathBuf {
     let name = path
@@ -303,6 +305,29 @@ mod tests {
             store.status(SlotId::Manual(1), "tetanes-core=1.0.0"),
             SlotStatus::Corrupt(_)
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn oversized_state_file_is_rejected_before_allocation() {
+        let root = temp_root("oversized-state");
+        let store = StateStore::new(&root, &identity());
+        let path = store.slot_path(SlotId::Manual(0)).expect("path");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len((STATE_FILE_LIMIT + 1) as u64)
+            .expect("sparse size");
+        drop(file);
+
+        assert!(matches!(
+            store.status(SlotId::Manual(0), "tetanes-core=1.0.0"),
+            SlotStatus::Corrupt(_)
+        ));
+        assert!(store.save(&state(SlotId::Manual(0), 1, &[1])).is_err());
+        assert_eq!(
+            std::fs::metadata(&path).expect("metadata").len(),
+            (STATE_FILE_LIMIT + 1) as u64
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
