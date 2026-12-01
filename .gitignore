@@ -1,0 +1,24 @@
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Rust build output
+/target/
+
+# Distribution and packaging output
+/dist/
+/build/
+/artifacts/
+
+# Test and profiling output
+/coverage/
+*.profraw
+*.profdata
+criterion/
+
+# Runtime logs and temporary files
+*.log
+*.tmp
+*.bak
+.DS_Store
