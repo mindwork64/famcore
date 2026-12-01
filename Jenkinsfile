@@ -32,6 +32,7 @@ pipeline {
                 rustfmt --version
                 cargo clippy --version || true
                 git --version
+                pkg-config --modversion alsa x11 wayland-client xkbcommon gl egl
                 '''
             }
         }
@@ -80,6 +81,20 @@ pipeline {
                     fi
                 done
 
+                audio_deps="$(cargo tree -p famcore-audio --prefix none --no-dedupe)"
+                for forbidden in famcore-core tetanes-core egui eframe winit; do
+                    if printf '%s\n' "$audio_deps" | grep -Eq "^${forbidden} v"; then
+                        echo "ERROR: famcore-audio must stay independent of the engine and UI: ${forbidden}"
+                        exit 1
+                    fi
+                done
+
+                app_direct="$(cargo tree -p famcore-app --depth 1 --prefix none)"
+                if printf '%s\n' "$app_direct" | grep -Eq '^tetanes-core v'; then
+                    echo "ERROR: famcore-app must reach the engine only through famcore-core"
+                    exit 1
+                fi
+
                 echo "policy checks passed"
                 '''
             }
@@ -88,6 +103,14 @@ pipeline {
         stage('Release build') {
             steps {
                 sh 'cargo build --workspace --release'
+            }
+        }
+
+        stage('Binary smoke') {
+            steps {
+                // Runs before any window is opened, so it needs no display but does prove the
+                // release binary links and parses its command line.
+                sh './target/release/famcore --help > /dev/null'
             }
         }
 
@@ -107,7 +130,8 @@ pipeline {
                     cargo --version
                 } > target/ci/build-manifest.txt
 
-                sha256sum Cargo.lock > target/ci/sha256sums.txt
+                cp target/release/famcore target/ci/famcore
+                sha256sum Cargo.lock target/ci/famcore > target/ci/sha256sums.txt
                 find target/release -maxdepth 1 -name 'libfamcore_core*.rlib' -exec sha256sum {} + >> target/ci/sha256sums.txt
 
                 # Facts only: this report does not choose a licence for FamCore.

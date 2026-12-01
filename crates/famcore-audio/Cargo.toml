@@ -1,0 +1,16 @@
+[package]
+name = "famcore-audio"
+description = "FamCore host audio output with a bounded real-time-safe queue"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

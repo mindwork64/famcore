@@ -12,17 +12,25 @@ famcore/
 ├── Cargo.toml                 # workspace; pins the engine dependency (ADR-001)
 ├── Cargo.lock                 # committed, pins the full dependency graph
 ├── rust-version = 1.88        # declared in Cargo.toml; no rust-toolchain.toml yet
+├── .cargo/config.toml         # MSRV-aware dependency resolution (fallback)
 ├── crates/
-│   └── famcore-core/          # headless emulation boundary (only engine dependency)
-│       ├── src/lib.rs         # Machine, Region, RomInfo, Error
-│       └── tests/headless_smoke.rs  # synthetic NROM fixtures + determinism tests
+│   ├── famcore-core/          # headless emulation boundary (only engine dependency)
+│   │   ├── src/lib.rs         # Machine, Region, Button, RomInfo, Error
+│   │   └── tests/             # synthetic NROM determinism + input-effect tests
+│   ├── famcore-audio/         # CPAL output + bounded rtrb SPSC queue
+│   │   └── src/lib.rs
+│   └── famcore-app/           # eframe/Glow window, demo ROM, session, CLI
+│       ├── src/main.rs        # argument parsing and eframe startup
+│       ├── src/app.rs         # UI, pacing, input, texture, diagnostics
+│       ├── src/session.rs     # machine + pause state, ROM loading errors
+│       └── src/demo.rs        # synthetic NROM demo generated from source
 ├── scripts/
 │   └── dependency_inventory.py      # factual dependency licence report
 └── docs/
 ```
 
-Not present yet by design: `famcore-app`, `famcore-frontend`, renderer, audio, persistence,
-cheats, debugger crates, reference ROM corpus, binaries. Do not create empty shells for them.
+Not present yet by design: library/settings UI, persistence, ZIP, cheats, debugger and
+reference-ROM corpus. Do not create empty shells for them.
 
 ## Documentation
 
@@ -34,6 +42,8 @@ cheats, debugger crates, reference ROM corpus, binaries. Do not create empty she
 | `docs/development/jenkins.md` | local Jenkins job, credentials and check publication |
 | `docs/development/dependency-inventory.md` | generated licence facts for the locked graph |
 | `docs/architecture/adr/ADR-001-core-strategy.md` | adopt pinned `tetanes-core` 1.0.0 |
+| `docs/architecture/adr/ADR-002-ui-shell-and-renderer.md` | eframe 0.33 + Glow (MSRV 1.88) |
+| `docs/architecture/adr/ADR-003-host-audio.md` | CPAL + rtrb real-time boundary |
 | `docs/architecture/overview.md` | dependency directions and boundary rules |
 | `docs/PROJECT_STATE.md` | current milestone, facts, blockers, next task |
 

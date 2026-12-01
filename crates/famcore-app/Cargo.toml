@@ -1,0 +1,21 @@
+[package]
+name = "famcore-app"
+description = "FamCore desktop application (Milestone 1 vertical slice)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "famcore"
+path = "src/main.rs"
+
+[dependencies]
+famcore-audio = { path = "../famcore-audio" }
+famcore-core = { path = "../famcore-core" }
+eframe.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

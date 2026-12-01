@@ -15,6 +15,19 @@ are not used. This document records the job configuration and how checks reach G
 
 ## Pipeline
 
+### Agent system packages
+
+The native build (eframe/Glow + CPAL/ALSA) needs these Debian/Ubuntu packages on the Jenkins
+agent:
+
+```text
+build-essential pkg-config libasound2-dev libx11-dev libxcursor-dev libxrandr-dev
+libxi-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libxkbcommon-dev
+```
+
+The environment stage prints `pkg-config --modversion` for `alsa`, `x11`, `wayland-client`,
+`xkbcommon`, `gl` and `egl`, so a missing package is visible in the log before compilation.
+
 `Jenkinsfile` at the repository root. Stages:
 
 1. **Checkout** — records the built commit, branch and PR metadata.
@@ -23,10 +36,18 @@ are not used. This document records the job configuration and how checks reach G
 4. **Clippy** — `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 5. **Tests** — `cargo test --workspace --all-features`.
 6. **Policy** — `.env` not tracked, no GitHub Actions workflow, `famcore-core` free of host
-   presentation/audio crates (`winit`, `wgpu`, `eframe`, `egui`, `cpal`, `alsa`, `rodio`, `sdl2`).
+   presentation/audio crates (`winit`, `wgpu`, `eframe`, `egui`, `cpal`, `alsa`, `rodio`, `sdl2`),
+   `famcore-audio` free of the engine/UI, and `famcore-app` without a direct `tetanes-core`
+   dependency.
 7. **Release build** — `cargo build --workspace --release`.
-8. **Package** — build manifest, SHA-256 sums, dependency licence inventory under `target/ci/`,
-   archived as build artifacts.
+8. **Binary smoke** — `./target/release/famcore --help` proves the binary links and parses its
+   command line without needing a display.
+9. **Package** — the release binary, build manifest, SHA-256 sums and dependency licence
+   inventory under `target/ci/`, archived as build artifacts.
+
+The pipeline runs on the agent's installed stable toolchain. The Rust 1.88.0 MSRV gate is run
+locally (see `docs/development/milestone-1-verification.md`) because the Jenkins agent does not
+have a 1.88 rustup toolchain provisioned; do not claim a Jenkins MSRV pass.
 
 Local equivalents:
 
@@ -71,6 +92,8 @@ curl -sS -u "$JENKINS_USERNAME:$JENKINS_TOKEN" \
 
 ## Status
 
+- Milestone 1 extends the same job; the new crates build through the workspace commands.
+- The GitHub App check name remains `Jenkins / famcore`, published on the PR head SHA.
 - Job created: 2026-12-01 (Milestone 0).
 - First branch build: [`famcore/milestone-0-foundation #1`](https://jenkins.aeroflot2.ru/job/famcore/job/milestone-0-foundation/1/)
   — **SUCCESS**, commit `784e9179a08a9e332ad38e7478bb381007e3f83d`.

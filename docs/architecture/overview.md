@@ -5,18 +5,18 @@ Last updated: 2026-12-01 (Milestone 0).
 ## Dependency direction
 
 ```text
-future famcore-app / famcore-frontend / famcore-renderer / famcore-audio
-        │
-        ▼
-   famcore-core  ──►  tetanes-core (pinned =1.0.0)
-        │
-        ▼
-   (no host services: no filesystem, window, GPU or audio device)
+famcore-app (eframe/Glow, demo ROM, session, pacing)
+   ├──► famcore-core  ──► tetanes-core (pinned =1.0.0)
+   └──► famcore-audio ──► CPAL + rtrb
 ```
 
 `famcore-core` is the only crate allowed to depend on the emulation engine. It exposes FamCore
-types (`Machine`, `Region`, `RomInfo`, `Error`) and byte/`Read`-based operations so the engine can
-be replaced behind the boundary without touching product code.
+types (`Machine`, `Region`, `Button`, `RomInfo`, `Error`) and byte/`Read`-based operations so the
+engine can be replaced behind the boundary without touching product code.
+
+`famcore-audio` owns the host audio device and the bounded SPSC queue. It does not depend on the
+engine, the UI or `famcore-core`. `famcore-app` owns the window, input mapping, pacing, demo ROM
+and orchestration; it reaches the engine only through `famcore-core`.
 
 ## Boundary rules
 
@@ -39,8 +39,20 @@ be replaced behind the boundary without touching product code.
 ## Enforcement
 
 `Jenkinsfile` runs `cargo tree -p famcore-core` and fails if the core boundary pulls in `winit`,
-`wgpu`, `eframe`, `egui`, `cpal`, `alsa`, `rodio` or `sdl2`. It also fails if `.env` is tracked or
-if a GitHub Actions workflow is added.
+`wgpu`, `eframe`, `egui`, `cpal`, `alsa`, `rodio` or `sdl2`. It also fails if `famcore-audio`
+pulls in the engine/UI (`famcore-core`, `tetanes-core`, `egui`, `eframe`, `winit`), if
+`famcore-app` names `tetanes-core` as a direct dependency, if `.env` is tracked, or if a GitHub
+Actions workflow is added.
+
+## Presentation and audio rules
+
+- A dedicated emulation/audio thread owns virtual time and produces one NTSC frame per monotonic
+  deadline; the UI presents the newest frame and may skip presentation frames.
+- Swap-interval VSync is disabled so a 60.000 Hz display cannot cap the 60.0988 Hz producer.
+- The framebuffer is uploaded to one persistent egui texture only when a frame completes.
+- Audio samples cross a fixed 250 ms `rtrb` queue; the callback converts and writes only, and a
+  full queue drops the newest samples while an empty one writes silence.
+- Pause stops frame production, releases all inputs and silences audio without destroying state.
 
 ## Engine facts that shaped the boundary
 
