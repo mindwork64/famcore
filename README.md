@@ -6,12 +6,34 @@ The project targets Linux first (x86_64 and AArch64), with NTSC and PAL as first
 
 ## Project status
 
-FamCore is currently in the specification and architecture-evaluation phase. No emulation features or performance targets should be considered implemented until they are verified by tests and the local Jenkins pipeline.
+Milestone 0 (repository and architecture foundation) is complete: the Rust workspace builds, the
+emulation-core strategy is recorded in [ADR-001](docs/architecture/adr/ADR-001-core-strategy.md),
+and a headless boundary crate runs deterministic frames and save-state round trips against a
+synthetic test ROM. There is no user-facing application yet. Current facts and the next milestone
+are tracked in [PROJECT_STATE.md](docs/PROJECT_STATE.md).
 
 ## Project documentation
 
 - [Technical specification v0.2](docs/specification/FAMCORE-TECHNICAL-SPECIFICATION.md)
 - [DeepSeek API implementation brief](docs/development/DEEPSEEK-IMPLEMENTATION-BRIEF.md)
+- [Project state](docs/PROJECT_STATE.md)
+- [Architecture overview](docs/architecture/overview.md)
+- [ADR-001: core strategy](docs/architecture/adr/ADR-001-core-strategy.md)
+- [Local Jenkins CI](docs/development/jenkins.md)
+
+## Building and testing
+
+Requires stable Rust 1.88 or newer.
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo build --workspace --release
+```
+
+The headless tests use a synthetic NROM cartridge assembled in the test file; no third-party ROM
+or copyrighted fixture is required.
 
 ## Build and CI policy
 

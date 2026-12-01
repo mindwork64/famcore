@@ -1,0 +1,19 @@
+[workspace]
+members = ["crates/famcore-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+repository = "https://github.com/mindwork64/famcore"
+publish = false
+
+[workspace.dependencies]
+# ADR-001: the emulation engine is adopted as a pinned dependency. Never widen this
+# without recording a new decision; see docs/architecture/adr/ADR-001-core-strategy.md.
+tetanes-core = { version = "=1.0.0", default-features = false }
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,15 @@
+[package]
+name = "famcore-core"
+description = "Headless FamCore emulation boundary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetanes-core.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
