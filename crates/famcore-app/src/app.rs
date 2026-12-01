@@ -159,10 +159,11 @@ impl FamCoreApp {
                 self.status_revision = revision;
                 self.slot_status = Some(worker.slot_status(current_slot));
             }
-            let preview = worker.preview().or_else(|| match &self.slot_status {
+            let preview = match &self.slot_status {
                 Some(SlotStatus::Ready(summary)) => summary.preview.clone(),
-                _ => None,
-            });
+                Some(SlotStatus::Empty | SlotStatus::Corrupt(_)) => None,
+                None => worker.preview(),
+            };
             if self.preview_revision != revision {
                 self.preview_texture = preview
                     .as_ref()
