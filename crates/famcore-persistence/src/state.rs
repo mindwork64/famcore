@@ -169,6 +169,11 @@ pub fn encode_state(state: &SaveState) -> Result<Vec<u8>, Error> {
     let preview = state.summary.preview.as_ref();
     let (preview_w, preview_h) = preview.map_or((0, 0), |p| (p.width, p.height));
     if let Some(preview) = preview {
+        if preview.width == 0 || preview.height == 0 {
+            return Err(Error::Format(
+                "preview dimensions must be non-zero".to_owned(),
+            ));
+        }
         if preview.width > MAX_PREVIEW_WIDTH || preview.height > MAX_PREVIEW_HEIGHT {
             return Err(Error::TooLarge {
                 what: "preview",
@@ -308,6 +313,11 @@ pub fn decode_state(
     }
     let preview_w = cursor.u16()?;
     let preview_h = cursor.u16()?;
+    if flags & 1 == 0 && (preview_w != 0 || preview_h != 0) {
+        return Err(Error::Format(
+            "save state has preview dimensions but no preview flag".to_owned(),
+        ));
+    }
     let chunk_count = usize::from(cursor.u16()?);
     if chunk_count == 0 || chunk_count > MAX_CHUNKS {
         return Err(Error::Format(format!(
@@ -339,13 +349,17 @@ pub fn decode_state(
                 if preview.is_some() {
                     return Err(Error::Format("duplicate preview chunk".to_owned()));
                 }
-                let expected = usize::from(preview_w) * usize::from(preview_h) * 4;
                 if preview_w == 0
                     || preview_h == 0
                     || preview_w > MAX_PREVIEW_WIDTH
                     || preview_h > MAX_PREVIEW_HEIGHT
-                    || data.len() != expected
                 {
+                    return Err(Error::Format(
+                        "preview chunk dimensions are outside 1..=64x1..=60".to_owned(),
+                    ));
+                }
+                let expected = usize::from(preview_w) * usize::from(preview_h) * 4;
+                if data.len() != expected {
                     return Err(Error::Format(
                         "preview chunk does not match its declared dimensions".to_owned(),
                     ));

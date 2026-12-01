@@ -75,7 +75,7 @@ impl FamCoreApp {
             ),
         };
 
-        Self {
+        let mut app = Self {
             state,
             texture: None,
             preview_texture: None,
@@ -90,7 +90,9 @@ impl FamCoreApp {
             updates: 0,
             smoke_frames,
             smoke_finished: false,
-        }
+        };
+        app.apply_slot_preview(&cc.egui_ctx);
+        app
     }
 
     fn handle_input(&self, ctx: &egui::Context) {
@@ -150,17 +152,21 @@ impl FamCoreApp {
                 }
             }
         }
+        let current_slot = self.active_slot;
         if let State::Running(worker) = &self.state {
             let revision = worker.status_revision();
             if revision != self.status_revision {
                 self.status_revision = revision;
-                self.slot_status = Some(worker.slot_status(self.active_slot));
-                self.preview_revision = 0;
+                self.slot_status = Some(worker.slot_status(current_slot));
             }
-            if self.preview_revision != revision
-                && let Some(preview) = worker.preview()
-            {
-                self.preview_texture = Some(Self::preview_texture(ctx, &preview));
+            let preview = worker.preview().or_else(|| match &self.slot_status {
+                Some(SlotStatus::Ready(summary)) => summary.preview.clone(),
+                _ => None,
+            });
+            if self.preview_revision != revision {
+                self.preview_texture = preview
+                    .as_ref()
+                    .map(|preview| Self::preview_texture(ctx, preview));
                 self.preview_revision = revision;
             }
         }
@@ -173,6 +179,16 @@ impl FamCoreApp {
             }
         };
         ctx.request_repaint_after(wait);
+    }
+
+    fn apply_slot_preview(&mut self, ctx: &egui::Context) {
+        self.preview_texture = match &self.slot_status {
+            Some(SlotStatus::Ready(summary)) => summary
+                .preview
+                .as_ref()
+                .map(|preview| Self::preview_texture(ctx, preview)),
+            _ => None,
+        };
     }
 
     fn upload_frame(ctx: &egui::Context, texture: &mut Option<egui::TextureHandle>, frame: &[u8]) {

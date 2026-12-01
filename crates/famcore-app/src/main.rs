@@ -19,7 +19,7 @@ struct Options {
     source: RomSource,
     region: Region,
     auto_resume: bool,
-    data_root: PathBuf,
+    data_root: Option<PathBuf>,
     smoke_frames: Option<u64>,
     help: bool,
 }
@@ -31,7 +31,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
     let mut smoke_frames = None;
     let mut region = Region::Auto;
     let mut auto_resume = false;
-    let mut data_root = default_data_dir().map_err(|err| err.to_string())?;
+    let mut data_root = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -58,7 +58,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
                 let value = args
                     .next()
                     .ok_or_else(|| "`--data-dir` needs a path".to_owned())?;
-                data_root = PathBuf::from(value);
+                data_root = Some(PathBuf::from(value));
             }
             "--smoke-frames" => {
                 let value = args
@@ -143,10 +143,19 @@ fn main() -> ExitCode {
         ..Default::default()
     };
 
+    let data_root = match options.data_root {
+        Some(path) => path,
+        None => match default_data_dir() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("famcore: {error}");
+                return ExitCode::from(2);
+            }
+        },
+    };
     let source = options.source;
     let region = options.region;
     let auto_resume = options.auto_resume;
-    let data_root = options.data_root;
     let smoke_frames = options.smoke_frames;
     let smoke_requested = smoke_frames.is_some();
     let result = eframe::run_native(
@@ -191,6 +200,7 @@ mod tests {
         assert_eq!(options.source, RomSource::Demo);
         assert_eq!(options.region, Region::Auto);
         assert!(!options.auto_resume);
+        assert!(options.data_root.is_none());
     }
 
     #[test]
@@ -206,7 +216,7 @@ mod tests {
         .expect("valid");
         assert_eq!(options.region, Region::Pal);
         assert!(options.auto_resume);
-        assert_eq!(options.data_root, PathBuf::from("/tmp/famcore-data"));
+        assert_eq!(options.data_root, Some(PathBuf::from("/tmp/famcore-data")));
         assert_eq!(options.source, RomSource::File(PathBuf::from("game.nes")));
     }
 

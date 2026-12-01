@@ -26,7 +26,7 @@ cargo +1.88.0 build --workspace --release
 python3 scripts/dependency_inventory.py
 ```
 
-Result: all exit 0 on both toolchains. **64 tests pass, 0 failed.**
+Result: all exit 0 on both toolchains. **65 tests pass, 0 failed.**
 
 | Target | Tests |
 |---|---:|
@@ -35,7 +35,7 @@ Result: all exit 0 on both toolchains. **64 tests pass, 0 failed.**
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input boundary | 4 |
 | `famcore-core` region/stepping | 4 |
-| `famcore-persistence` | 22 |
+| `famcore-persistence` | 23 |
 
 Dependency inventory: 343 registry packages, all with declared licence expressions. New direct
 dependency `sha2 0.11.3` (MIT OR Apache-2.0), MSRV 1.88. `option-ext` MPL-2.0 remains via `dirs`
@@ -96,3 +96,21 @@ Evidence images:
 - Cross-core migration (intentionally unsupported).
 - A hard-crash battery-loss window (periodic flush is ~5 s; `.bak` retention is tested).
 - Native AArch64 execution.
+
+## Codex review follow-up
+
+Codex reviewed `80dedb2` and raised four P2 findings, all fixed before the final head:
+
+1. Battery snapshots are now acknowledged by the writer thread; a full queue or failed write
+   leaves the image dirty and the next 5 s check retries it. `BatterySaver::drain_acks` is covered
+   by a read-only-directory failure/retry test.
+2. Writer errors are propagated to the UI-facing error slot from acknowledgements while the
+   worker is running, not only during shutdown.
+3. `--data-dir`/`--help` no longer require `HOME` or `XDG_DATA_HOME`; the default root is resolved
+   only after argument parsing and only when no explicit path was supplied.
+4. If an existing primary cannot be read for an unexpected reason, battery and state saves now
+   propagate that error instead of replacing a possibly recoverable primary.
+
+The earlier Jenkins PR-5 build #1 failure was a test-only race: it asserted the live frame counter
+against the moment after save rather than the slot's recorded frame. The test now pauses before
+load and asserts against `SlotStatus::Ready.summary.frame`; it passed repeated local runs.

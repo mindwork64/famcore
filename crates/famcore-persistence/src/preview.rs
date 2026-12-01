@@ -53,7 +53,10 @@ impl Preview {
     ///
     /// Returns [`Error::Format`] when `frame` is not exactly `width * height * 4` bytes.
     pub fn from_frame(frame: &[u8], width: u16, height: u16) -> Result<Self, Error> {
-        let expected = usize::from(width) * usize::from(height) * 4;
+        let expected = usize::from(width)
+            .checked_mul(usize::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| Error::Format("frame dimensions overflow".to_owned()))?;
         if width == 0 || height == 0 || frame.len() != expected {
             return Err(Error::Format(format!(
                 "frame has {} bytes; {width}x{height} needs {expected}",

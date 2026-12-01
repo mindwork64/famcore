@@ -77,11 +77,18 @@ impl StateStore {
             return Err(Error::RomMismatch);
         }
         let path = self.slot_path(state.summary.slot)?;
-        if matches!(state.summary.slot, SlotId::Manual(_))
-            && let Ok(Some(existing)) = read_optional(&path)
-            && decode_state(&existing, &self.sha256, &state.core_compatibility).is_ok()
-        {
-            backup_existing(&path)?;
+        if matches!(state.summary.slot, SlotId::Manual(_)) {
+            match read_optional(&path) {
+                Ok(Some(existing)) => {
+                    if decode_state(&existing, &self.sha256, &state.core_compatibility).is_ok() {
+                        backup_existing(&path)?;
+                    }
+                }
+                Ok(None) => {}
+                // Do not replace a primary that exists but cannot be read/validated for an
+                // unexpected reason; it may be the only recoverable copy.
+                Err(err) => return Err(err),
+            }
         }
         let bytes = encode_state(state)?;
         atomic_write(&path, &bytes)

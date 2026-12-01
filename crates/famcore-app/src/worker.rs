@@ -90,9 +90,10 @@ impl Worker {
         })?;
         let store = StateStore::new(&config.data_root, &identity);
         let mut status_message: Vec<String> = Vec::new();
+        let mut initial_preview = None;
 
         // Battery data is loaded before auto-resume, because a state may carry newer SRAM.
-        let battery = if identity.battery_backed && !session.battery_ram().is_empty() {
+        let battery = if session.battery_backed() && !session.battery_ram().is_empty() {
             let expected = session.battery_ram().len();
             let battery_store = BatteryStore::new(&config.data_root, &identity, expected);
             let loaded = battery_store.load();
@@ -120,6 +121,7 @@ impl Worker {
                             match session.load_state(&loaded.state.core_state) {
                                 Ok(()) => {
                                     session.set_frame_counter(loaded.state.summary.frame);
+                                    initial_preview = loaded.state.summary.preview.clone();
                                     status_message.push(format!(
                                         "Auto-resume restored (frame {}, {})",
                                         loaded.state.summary.frame,
@@ -176,7 +178,7 @@ impl Worker {
         let frame_nanos = Arc::new(AtomicU64::new(resolved.frame_nanos().unwrap_or(16_639_264)));
         let status = Arc::new(Mutex::new(UiStatus {
             message: (!status_message.is_empty()).then(|| status_message.join("; ")),
-            preview: None,
+            preview: initial_preview,
             revision: 1,
         }));
         let battery_errors = Arc::new(Mutex::new(None));
@@ -204,6 +206,7 @@ impl Worker {
             next: Instant::now(),
             frame_duration: Duration::from_nanos(resolved.frame_nanos().unwrap_or(16_639_264)),
             last_battery: None,
+            pending_battery: None,
             frames_since_battery_check: 0,
         };
 
@@ -427,6 +430,7 @@ struct Runtime {
     next: Instant,
     frame_duration: Duration,
     last_battery: Option<Vec<u8>>,
+    pending_battery: Option<Vec<u8>>,
     frames_since_battery_check: u32,
 }
 
@@ -537,7 +541,7 @@ fn run(mut rt: Runtime) {
         rt.frames_since_battery_check += 1;
         if rt.frames_since_battery_check >= BATTERY_CHECK_FRAMES as u32 {
             rt.frames_since_battery_check = 0;
-            flush_battery_if_changed(&mut rt, false);
+            flush_battery_if_changed(&mut rt);
         }
 
         // A host stall must not turn into a long burst; presentation deadlines may be dropped,
@@ -570,16 +574,40 @@ fn shutdown(rt: &mut Runtime) {
     }
 }
 
-fn flush_battery_if_changed(rt: &mut Runtime, force: bool) {
+fn flush_battery_if_changed(rt: &mut Runtime) {
     if rt.battery.is_none() || rt.saver.is_none() {
         return;
     }
-    let current = rt.session.battery_ram().to_vec();
-    if force || rt.last_battery.as_deref() != Some(current.as_slice()) {
-        if let Some(saver) = &rt.saver {
-            let _ = saver.queue(current.clone());
+
+    // An image is only marked persisted after the writer acknowledges a successful write. A full
+    // queue or a failed write leaves it dirty and the next check retries.
+    let mut ack_error = None;
+    if let Some(saver) = rt.saver.as_mut() {
+        for result in saver.drain_acks() {
+            match result {
+                Ok(()) => rt.last_battery = rt.pending_battery.take(),
+                Err(err) => {
+                    rt.pending_battery = None;
+                    ack_error = Some(err);
+                }
+            }
         }
-        rt.last_battery = Some(current);
+    }
+    if let Some(error) = ack_error
+        && let Ok(mut slot) = rt.battery_errors.lock()
+    {
+        *slot = Some(error);
+    }
+    if rt.pending_battery.is_some() {
+        return;
+    }
+
+    let current = rt.session.battery_ram().to_vec();
+    if rt.last_battery.as_deref() != Some(current.as_slice())
+        && let Some(saver) = &rt.saver
+        && saver.queue(current.clone())
+    {
+        rt.pending_battery = Some(current);
     }
 }
 
@@ -804,8 +832,15 @@ mod tests {
             "slot was not saved: {:?}",
             worker.status()
         );
-        let saved_frame = worker.frames();
+        let saved_frame = match worker.slot_status(2) {
+            SlotStatus::Ready(summary) => summary.frame,
+            other => panic!("slot 2 not ready after save: {other:?}"),
+        };
         wait_frames(&worker, saved_frame + 3);
+        // Loading while paused keeps the frame counter stable for the assertion; the worker still
+        // processes commands while paused.
+        worker.set_paused(true);
+        assert!(wait_until(|| worker.is_paused()), "worker did not pause");
         worker.load_slot(2);
         assert!(
             wait_until(|| worker

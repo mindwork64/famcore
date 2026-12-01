@@ -123,11 +123,16 @@ impl BatteryStore {
         }
 
         // Only back up a primary that is still valid. Copying a corrupt primary over a good
-        // backup would destroy the last known good image.
-        if let Ok(Some(existing)) = read_optional(&self.path)
-            && decode(&existing, &self.sha256, self.expected_len).is_ok()
-        {
-            backup_existing(&self.path)?;
+        // backup would destroy the last known good image. An unexpected read error means we
+        // cannot prove the primary is safe to replace, so refuse to write over it.
+        match read_optional(&self.path) {
+            Ok(Some(existing)) => {
+                if decode(&existing, &self.sha256, self.expected_len).is_ok() {
+                    backup_existing(&self.path)?;
+                }
+            }
+            Ok(None) => {}
+            Err(err) => return Err(err),
         }
 
         atomic_write(&self.path, &encode(data, &self.sha256)?)
@@ -205,6 +210,7 @@ pub struct BatterySaver {
     tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
     join: Option<std::thread::JoinHandle<()>>,
     errors: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    acks: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
 }
 
 impl BatterySaver {
@@ -212,17 +218,18 @@ impl BatterySaver {
     #[must_use]
     pub fn spawn(store: BatteryStore) -> Self {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+        let (ack_tx, ack_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let errors = std::sync::Arc::new(std::sync::Mutex::new(None));
         let thread_errors = std::sync::Arc::clone(&errors);
         let join = std::thread::Builder::new()
             .name("famcore-battery".to_owned())
             .spawn(move || {
                 while let Ok(data) = rx.recv() {
-                    if let Err(err) = store.save(&data)
-                        && let Ok(mut slot) = thread_errors.lock()
-                    {
-                        *slot = Some(err.to_string());
+                    let result = store.save(&data);
+                    if let Ok(mut slot) = thread_errors.lock() {
+                        *slot = result.as_ref().err().map(ToString::to_string);
                     }
+                    let _ = ack_tx.send(result.map_err(|err| err.to_string()));
                 }
             })
             .ok();
@@ -230,12 +237,21 @@ impl BatterySaver {
             tx: Some(tx),
             join,
             errors,
+            acks: Some(ack_rx),
         }
     }
 
     /// Queues an image without blocking. Returns `false` when the queue was full.
     pub fn queue(&self, data: Vec<u8>) -> bool {
         self.tx.as_ref().is_some_and(|tx| tx.try_send(data).is_ok())
+    }
+
+    /// Drains writer acknowledgements. Each result corresponds to one queued image.
+    pub fn drain_acks(&mut self) -> Vec<Result<(), String>> {
+        self.acks
+            .as_ref()
+            .map(|acks| acks.try_iter().collect())
+            .unwrap_or_default()
     }
 
     /// Sends the final image (blocking only during shutdown) and joins the writer.
@@ -335,6 +351,42 @@ mod tests {
         let loaded = store.load();
         assert_eq!(loaded.data, Some(vec![1; 32]));
         assert!(loaded.warning.unwrap_or_default().contains("backup"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saver_acknowledges_failures_so_the_worker_can_retry() {
+        let root = temp_root("saver-ack");
+        let store = BatteryStore::new(&root, &identity(true), 32);
+        let dir = store.path().parent().expect("parent").to_path_buf();
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut perms = std::fs::metadata(&dir).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o500);
+        std::fs::set_permissions(&dir, perms).expect("chmod");
+
+        let mut saver = BatterySaver::spawn(store.clone());
+        assert!(saver.queue(vec![1; 32]));
+        let failure = loop {
+            if let Some(result) = saver.drain_acks().into_iter().next() {
+                break result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(failure.is_err(), "read-only directory must fail");
+
+        let mut perms = std::fs::metadata(&dir).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o700);
+        std::fs::set_permissions(&dir, perms).expect("chmod back");
+        assert!(saver.queue(vec![2; 32]));
+        let success = loop {
+            if let Some(result) = saver.drain_acks().into_iter().next() {
+                break result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(success.is_ok(), "retry must succeed: {success:?}");
+        assert_eq!(store.load().data, Some(vec![2; 32]));
+        saver.finish(None);
         let _ = std::fs::remove_dir_all(root);
     }
 

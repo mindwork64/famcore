@@ -69,6 +69,7 @@ pub enum SessionError {
 pub struct Session {
     machine: Machine,
     identity: RomIdentity,
+    battery_backed: bool,
     paused: bool,
     frames: u64,
     error: Option<String>,
@@ -115,7 +116,7 @@ impl Session {
         })?;
         let mut machine = Machine::new(region);
         let mut cursor = rom.as_slice();
-        machine
+        let info = machine
             .load_rom(&name, &mut cursor)
             .map_err(|err| match err {
                 famcore_core::Error::UnsupportedRegion(region) => {
@@ -130,6 +131,7 @@ impl Session {
         Ok(Self {
             machine,
             identity,
+            battery_backed: info.battery_backed,
             paused: false,
             frames: 0,
             error: None,
@@ -216,10 +218,18 @@ impl Session {
         self.machine.audio_samples()
     }
 
-    /// Content identity (SHA-256, mapper, submapper, battery flag).
+    /// Content identity (SHA-256, mapper, submapper, header battery flag).
     #[must_use]
     pub const fn identity(&self) -> &RomIdentity {
         &self.identity
+    }
+
+    /// Whether the pinned engine loaded this cartridge as battery-backed.
+    ///
+    /// This is the engine/game-database answer, which can differ from the raw header bit.
+    #[must_use]
+    pub const fn battery_backed(&self) -> bool {
+        self.battery_backed
     }
 
     /// Resolved NTSC/PAL region.

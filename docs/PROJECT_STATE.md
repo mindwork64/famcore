@@ -68,7 +68,7 @@ Detailed commands/results: [milestone-2-verification.md](development/milestone-2
 | Gate | Rust 1.88.0 | Current stable |
 |---|---|---|
 | fmt / clippy `-D warnings` | pass | pass |
-| `cargo test --workspace --all-features` | 64 passed | 64 passed |
+| `cargo test --workspace --all-features` | 65 passed | 65 passed |
 | `cargo build --workspace --release` | pass | pass |
 | `scripts/dependency_inventory.py` | 343 packages | — |
 
