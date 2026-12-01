@@ -81,7 +81,7 @@ elapsed=199.80 s
 ## Software GL smoke — local Xvfb
 
 ```bash
-LIBGL_ALWAYS_SOFTWARE=1 ./target/release/famcore --demo --smoke-frames 180
+LIBGL_ALWAYS_SOFTWARE=1 ./target/release/famcore --demo --smoke-frames 600
 ```
 
 with Xvfb and Mesa's EGL vendor file forced:
@@ -89,8 +89,8 @@ with Xvfb and Mesa's EGL vendor file forced:
 ```text
 FAMCORE_SMOKE renderer="llvmpipe (LLVM 20.1.2, 256 bits)"
   gl="4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5"
-  frames=180 rom="FamCore demo (synthetic NROM)" paused=false
-  audio="Audio: 48000 Hz, 2 ch, F32" rate=48000 underruns=6590 overruns=0 rss_kb=128796
+  frames=600 updates=597 rom="FamCore demo (synthetic NROM)" paused=false
+  audio="Audio: 48000 Hz, 2 ch, F32" rate=48000 underruns=165 overruns=0 rss_kb=129436
 ```
 
 ## Legacy VM — `eqvirt`
