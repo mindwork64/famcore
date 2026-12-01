@@ -523,7 +523,15 @@ impl Machine {
     pub fn clock_instr(&mut self) -> Result<(), Error> {
         self.deck
             .clock_instr()
-            .map_err(|err| Error::Emulation(err.to_string()))
+            .map_err(|err| Error::Emulation(err.to_string()))?;
+        // An instruction can cross a frame boundary. Keep the FamCore counter in step with the
+        // engine's completed-frame count, but never move it backwards: container metadata may be
+        // ahead of the restored PPU counter.
+        let completed = u64::from(self.deck.frame_number());
+        if completed > self.frames {
+            self.frames = completed;
+        }
+        Ok(())
     }
 
     /// Restores the FamCore frame counter stored in a save-state container.
