@@ -77,4 +77,7 @@ curl -sS -u "$JENKINS_USERNAME:$JENKINS_TOKEN" \
 - First PR build: [`famcore/PR-1 #1`](https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/1/)
   — **SUCCESS**, commit `784e9179a08a9e332ad38e7478bb381007e3f83d`; the App check
   `Jenkins / famcore` reported `success` for that SHA.
+- Head-revision PR build: [`famcore/PR-1 #4`](https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/4/)
+  — **SUCCESS**, commit `1d81e32b61c272a3e3b5ad73b7d4a9d0f2d8eaab`, check `success` on that exact
+  SHA.
 - `main` has no required status checks configured yet; branch protection is the owner's decision.

@@ -38,14 +38,18 @@ Work branch: `milestone-0-foundation`.
   `github-app-mindwork64`, check name `Jenkins / famcore`, PRs built at the head revision.
 - Branch build #1: SUCCESS at `784e9179a08a9e332ad38e7478bb381007e3f83d`
   (<https://jenkins.aeroflot2.ru/job/famcore/job/milestone-0-foundation/1/>).
-- PR #1 build #1: SUCCESS at the same SHA, with the App check
-  `Jenkins / famcore` = `success`
-  (<https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/1/>).
-- The documentation-only follow-up commit is verified by its own PR build; see the PR.
+- PR #1 build #4: SUCCESS at `1d81e32b61c272a3e3b5ad73b7d4a9d0f2d8eaab` (audio-boundary fix
+  from review), with the App check `Jenkins / famcore` = `success`
+  (<https://jenkins.aeroflot2.ru/job/famcore/job/PR-1/4/>).
+- Codex re-review of `1d81e32` completed with no findings.
+- The current PR head, including this state update, is verified by its own PR build; the PR
+  carries the live URL and check result.
 
 ## Decisions
 
 - Engine behind `famcore-core` only; stable `tetanes-core` API for now.
+- The boundary always generates audio samples (no device) so a frontend can play them; a
+  regression test asserts this.
 - `RamState::AllZeros` and an explicit region are set at machine construction. `Config::default()`
   is randomising and must never be used directly.
 - No frontend, renderer, audio or persistence crate yet; do not add placeholders.
