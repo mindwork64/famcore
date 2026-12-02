@@ -64,6 +64,10 @@ the acceptance contract; this brief records how the implementation maps to it.
 
 - Ten numbered slots 0–9 per ROM, plus a separate auto-resume file. Active slot is visible in the
   window and changeable with a minimal control; Save/Load act on it.
+- Initial summaries for all ten slots are scanned by a short-lived background thread after worker
+  creation and published through the worker command channel. `Worker::spawn` does not synchronously
+  read/checksum slot files on the eframe UI startup path. Per-slot dirty tracking protects Save/Load
+  updates from a scan result that arrives later; slots remain unresolved in the UI until published.
 - Each save stores a bounded 64×60 RGBA preview, timestamp, slot, resolved region and frame
   count. Empty, ready and corrupt slot states are distinct in the UI.
 - Overwriting a populated slot first preserves the previous file as `.bak`; a failed write never
@@ -119,9 +123,10 @@ that SHA. Do not start Jenkins builds manually; let normal PR discovery run. Do 
 - `crates/famcore-persistence` with SHA-256 ROM identity, checksummed battery files, atomic writes,
   `.bak` retention, the versioned chunked save-state container and slot/auto-resume storage.
 - Ten numbered slots with active-slot control, preview/timestamp/frame/region display and
-  empty/ready/corrupt states; opt-in auto-resume separate from numbered slots.
+  empty/ready/corrupt states; opt-in auto-resume separate from numbered slots. Startup slot
+  metadata loads on `famcore-slot-index`, independently of the UI creator and emulation thread.
 - Mid-frame `clock_instr()` container round-trips compare frames and audio; failed loads are
   transactional.
-- Verification: 70 tests pass on Rust 1.88.0 and current stable; VM NTSC/PAL, slot save/load,
+- Verification: 71 tests pass on Rust 1.88.0 and current stable; VM NTSC/PAL, slot save/load,
   auto-resume, battery payload and ROM-mismatch rejection recorded in
   `docs/development/milestone-2-verification.md`.

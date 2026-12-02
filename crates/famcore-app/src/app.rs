@@ -65,7 +65,7 @@ impl FamCoreApp {
             Ok(worker) => {
                 let status = worker.audio_status().to_owned();
                 let slot_status = worker.slot_status(0);
-                (State::Running(Box::new(worker)), status, Some(slot_status))
+                (State::Running(Box::new(worker)), status, slot_status)
             }
             Err(err) => (
                 State::Failed {
@@ -165,7 +165,7 @@ impl FamCoreApp {
             let revision = worker.status_revision();
             if revision != self.status_revision {
                 self.status_revision = revision;
-                self.slot_status = Some(worker.slot_status(current_slot));
+                self.slot_status = worker.slot_status(current_slot);
             }
             if should_refresh_preview(
                 current_slot,
@@ -173,13 +173,7 @@ impl FamCoreApp {
                 revision,
                 self.preview_revision,
             ) {
-                let preview = preview_for_slot_status(self.slot_status.as_ref()).or_else(|| {
-                    if self.slot_status.is_none() {
-                        worker.preview()
-                    } else {
-                        None
-                    }
-                });
+                let preview = preview_for_slot_status(self.slot_status.as_ref());
                 self.preview_texture = preview
                     .as_ref()
                     .map(|preview| Self::preview_texture(ctx, preview));
@@ -314,7 +308,7 @@ impl FamCoreApp {
         }
         if slot_changed {
             if let State::Running(worker) = &self.state {
-                self.slot_status = Some(worker.slot_status(self.active_slot));
+                self.slot_status = worker.slot_status(self.active_slot);
                 self.preview_revision = worker.status_revision();
             }
             self.apply_slot_preview(ctx);

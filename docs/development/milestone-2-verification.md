@@ -26,11 +26,11 @@ cargo +1.88.0 build --workspace --release
 python3 scripts/dependency_inventory.py
 ```
 
-Result: all exit 0 on both toolchains. **70 tests pass, 0 failed.**
+Result: all exit 0 on both toolchains. **71 tests pass, 0 failed.**
 
 | Target | Tests |
 |---|---:|
-| `famcore-app` unit tests (CLI, region, worker, slots, auto-resume, battery, container, preview selection) | 25 |
+| `famcore-app` unit tests (CLI, region, worker, slots, auto-resume, battery, container, preview selection, async slot scan) | 26 |
 | `famcore-audio` | 7 |
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input boundary | 4 |
@@ -51,8 +51,9 @@ and is consumed unmodified.
 - Battery identity, exact length, checksum, corrupt-primary backup fallback, failed-write
   preservation, overwrite backup, content-addressed path.
 - Slot 0–9 and auto-resume separation; auto-resume restored on a second worker start; worker
-  save/load slot; battery writes flushed through the writer thread; PAL worker deadline/region
-  switch.
+  save/load slot; startup slot summaries published asynchronously from `famcore-slot-index`;
+  per-slot dirty tracking prevents late scan results overwriting Save/Load updates; battery writes
+  flushed through the writer thread; PAL worker deadline/region switch.
 - CLI parsing for `--region`, `--auto-resume`, `--data-dir`, `--smoke-frames`, and invalid input.
 
 ## VM — `eqvirt`
@@ -122,6 +123,9 @@ Codex reviewed `80dedb2` and raised four P2 findings, all fixed before the final
     cannot allocate past the format bound (covered for battery and state files).
 11. Slot status is served from a worker-maintained cache; the egui draw path no longer reads and
     checksums state files when the active slot changes.
+12. The initial ten-slot scan runs on `famcore-slot-index` after the UI worker is created. Its
+    results are published through the worker command channel, and per-slot dirty tracking protects
+    a Save/Load completed before the scan result arrives.
 
 The earlier Jenkins PR-5 build #1 failure was a test-only race: it asserted the live frame counter
 against the moment after save rather than the slot's recorded frame. The test now pauses before

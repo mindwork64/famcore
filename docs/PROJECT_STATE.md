@@ -46,7 +46,10 @@ verification recorded below after the final head.**
   machine, frame counter, SRAM and input unchanged.
 - Ten numbered slots 0–9 with an explicit active slot, Save/Load controls, preview, timestamp,
   frame and region display, and empty/ready/corrupt states. Overwriting a valid slot preserves
-  `.bak`; a corrupt primary can fall back to it.
+  `.bak`; a corrupt primary can fall back to it. Initial slot metadata is scanned by a short-lived
+  `famcore-slot-index` background thread and published into the worker cache; the UI creator does
+  not synchronously read/checksum the ten files. Per-slot dirty tracking prevents a late scan from
+  overwriting a Save/Load result.
 - Auto-resume is a separate file, enabled with `--auto-resume` (default off), written only on
   graceful shutdown and loaded only for the same ROM SHA-256 and region. It never writes a slot.
 - `Machine::save_state` normalizes the host audio filter and `load_state` retunes the rebuilt
@@ -68,7 +71,7 @@ Detailed commands/results: [milestone-2-verification.md](development/milestone-2
 | Gate | Rust 1.88.0 | Current stable |
 |---|---|---|
 | fmt / clippy `-D warnings` | pass | pass |
-| `cargo test --workspace --all-features` | 70 passed | 70 passed |
+| `cargo test --workspace --all-features` | 71 passed | 71 passed |
 | `cargo build --workspace --release` | pass | pass |
 | `scripts/dependency_inventory.py` | 343 packages | — |
 

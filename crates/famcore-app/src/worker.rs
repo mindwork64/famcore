@@ -37,7 +37,6 @@ pub struct WorkerConfig {
 #[derive(Debug, Default)]
 struct UiStatus {
     message: Option<String>,
-    preview: Option<Preview>,
     revision: u64,
 }
 
@@ -49,6 +48,7 @@ enum Command {
     SetRegion(Region),
     SaveSlot(u8),
     LoadSlot(u8),
+    SlotStatusesLoaded(Box<[SlotStatus; 10]>),
     Stop,
 }
 
@@ -67,7 +67,7 @@ pub struct Worker {
     frame_nanos: Arc<AtomicU64>,
     status: Arc<Mutex<UiStatus>>,
     battery_status: Arc<Mutex<Option<String>>>,
-    slot_statuses: Arc<Mutex<[SlotStatus; 10]>>,
+    slot_statuses: Arc<Mutex<[Option<SlotStatus>; 10]>>,
     sample_rate: u32,
     channels: u16,
     queue_capacity: usize,
@@ -89,9 +89,8 @@ impl Worker {
             SessionError::Region("the ROM did not resolve to NTSC or PAL".to_owned())
         })?;
         let store = StateStore::new(&config.data_root, &identity);
-        let slot_statuses = Arc::new(Mutex::new(store.numbered_statuses(CORE_COMPATIBILITY)));
+        let slot_statuses = Arc::new(Mutex::new(std::array::from_fn(|_| None)));
         let mut status_message: Vec<String> = Vec::new();
-        let mut initial_preview = None;
 
         // Battery data is loaded before auto-resume, because a state may carry newer SRAM.
         let battery = if session.battery_backed() && !session.battery_ram().is_empty() {
@@ -122,7 +121,6 @@ impl Worker {
                             match session.load_state(&loaded.state.core_state) {
                                 Ok(()) => {
                                     session.set_frame_counter(loaded.state.summary.frame);
-                                    initial_preview = loaded.state.summary.preview.clone();
                                     status_message.push(format!(
                                         "Auto-resume restored (frame {}, {})",
                                         loaded.state.summary.frame,
@@ -179,7 +177,6 @@ impl Worker {
         let frame_nanos = Arc::new(AtomicU64::new(resolved.frame_nanos().unwrap_or(16_639_264)));
         let status = Arc::new(Mutex::new(UiStatus {
             message: (!status_message.is_empty()).then(|| status_message.join("; ")),
-            preview: initial_preview,
             revision: 1,
         }));
         let battery_errors = Arc::new(Mutex::new(None));
@@ -196,6 +193,7 @@ impl Worker {
             battery_errors: Arc::clone(&battery_errors),
             status: Arc::clone(&status),
             slot_statuses: Arc::clone(&slot_statuses),
+            slot_status_dirty: [false; 10],
             frames: Arc::clone(&frames),
             paused: Arc::clone(&paused),
             error: Arc::clone(&error),
@@ -216,6 +214,25 @@ impl Worker {
             .name("famcore-emulation".to_owned())
             .spawn(move || run(runtime))
             .map_err(|err| SessionError::Thread(err.to_string()))?;
+
+        // Scan save-slot files on a short-lived background thread. In particular, do not call
+        // StateStore::numbered_statuses here: Worker::spawn runs inside the eframe UI creator.
+        // The result is handed to the emulation owner through its command channel.
+        let scan_tx = tx.clone();
+        let scan_store = store.clone();
+        if let Err(err) = thread::Builder::new()
+            .name("famcore-slot-index".to_owned())
+            .spawn(move || {
+                let statuses = scan_store.numbered_statuses(CORE_COMPATIBILITY);
+                let _ = scan_tx.send(Command::SlotStatusesLoaded(Box::new(statuses)));
+            })
+        {
+            let message = format!("save-slot metadata could not be loaded: {err}");
+            if let Ok(mut statuses) = slot_statuses.lock() {
+                *statuses = std::array::from_fn(|_| Some(SlotStatus::Corrupt(message.clone())));
+            }
+            set_status(&status, message);
+        }
 
         Ok(Self {
             tx,
@@ -376,12 +393,6 @@ impl Worker {
         self.status.lock().ok()?.message.clone()
     }
 
-    /// Latest preview from a save or load.
-    #[must_use]
-    pub fn preview(&self) -> Option<Preview> {
-        self.status.lock().ok()?.preview.clone()
-    }
-
     /// Monotonic status revision, for cheap UI change detection.
     #[must_use]
     pub fn status_revision(&self) -> u64 {
@@ -391,11 +402,13 @@ impl Worker {
     /// Status of a numbered slot, served from the worker-maintained cache so the UI never does
     /// disk I/O while drawing.
     #[must_use]
-    pub fn slot_status(&self, slot: u8) -> SlotStatus {
-        self.slot_statuses.lock().map_or_else(
-            |_| SlotStatus::Corrupt("slot status cache is unavailable".to_owned()),
-            |statuses| statuses[usize::from(slot.min(9))].clone(),
-        )
+    pub fn slot_status(&self, slot: u8) -> Option<SlotStatus> {
+        match self.slot_statuses.lock() {
+            Ok(statuses) => statuses[usize::from(slot.min(9))].clone(),
+            Err(_) => Some(SlotStatus::Corrupt(
+                "slot status cache is unavailable".to_owned(),
+            )),
+        }
     }
 
     /// Battery writer error, if any.
@@ -424,7 +437,8 @@ struct Runtime {
     saver: Option<BatterySaver>,
     battery_errors: Arc<Mutex<Option<String>>>,
     status: Arc<Mutex<UiStatus>>,
-    slot_statuses: Arc<Mutex<[SlotStatus; 10]>>,
+    slot_statuses: Arc<Mutex<[Option<SlotStatus>; 10]>>,
+    slot_status_dirty: [bool; 10],
     frames: Arc<AtomicU64>,
     paused: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
@@ -466,7 +480,7 @@ fn run(mut rt: Runtime) {
                         audio.set_paused(true);
                     }
                     rt.paused.store(true, Ordering::Relaxed);
-                    set_status(&rt.status, "Paused", None);
+                    set_status(&rt.status, "Paused");
                 }
                 Command::Resume => {
                     rt.session.resume();
@@ -475,7 +489,7 @@ fn run(mut rt: Runtime) {
                     }
                     rt.paused.store(false, Ordering::Relaxed);
                     rt.next = Instant::now();
-                    set_status(&rt.status, "Running", None);
+                    set_status(&rt.status, "Running");
                 }
                 Command::SetRegion(region) => match rt.session.set_region(region) {
                     Ok(()) => {
@@ -485,28 +499,28 @@ fn run(mut rt: Runtime) {
                         rt.frame_nanos.store(nanos, Ordering::Relaxed);
                         rt.frame_duration = Duration::from_nanos(nanos);
                         rt.next = Instant::now();
-                        set_status(
-                            &rt.status,
-                            format!("Region: {}", region_name(resolved)),
-                            None,
-                        );
+                        set_status(&rt.status, format!("Region: {}", region_name(resolved)));
                     }
-                    Err(err) => {
-                        set_status(&rt.status, format!("Region change failed: {err}"), None)
-                    }
+                    Err(err) => set_status(&rt.status, format!("Region change failed: {err}")),
                 },
                 Command::SaveSlot(slot) => match save_slot(&mut rt, SlotId::Manual(slot)) {
                     Ok(()) => {}
-                    Err(err) => {
-                        set_status(&rt.status, format!("Save slot {slot} failed: {err}"), None)
-                    }
+                    Err(err) => set_status(&rt.status, format!("Save slot {slot} failed: {err}")),
                 },
                 Command::LoadSlot(slot) => match load_slot(&mut rt, SlotId::Manual(slot)) {
                     Ok(()) => {}
-                    Err(err) => {
-                        set_status(&rt.status, format!("Load slot {slot} failed: {err}"), None)
-                    }
+                    Err(err) => set_status(&rt.status, format!("Load slot {slot} failed: {err}")),
                 },
+                Command::SlotStatusesLoaded(loaded) => {
+                    if let Ok(mut statuses) = rt.slot_statuses.lock() {
+                        for (index, status) in loaded.iter().cloned().enumerate() {
+                            if !rt.slot_status_dirty[index] {
+                                statuses[index] = Some(status);
+                            }
+                        }
+                    }
+                    bump_status_revision(&rt.status);
+                }
                 Command::Stop => stop = true,
             }
         }
@@ -574,7 +588,7 @@ fn shutdown(rt: &mut Runtime) {
         && rt.session.error().is_none()
         && let Err(err) = save_slot(rt, SlotId::Auto)
     {
-        set_status(&rt.status, format!("Auto-resume save failed: {err}"), None);
+        set_status(&rt.status, format!("Auto-resume save failed: {err}"));
     }
     if let Some(mut saver) = rt.saver.take() {
         let final_data = if rt.battery.is_some() {
@@ -639,9 +653,11 @@ fn flush_battery_if_changed(rt: &mut Runtime) {
 
 fn refresh_slot_cache(rt: &mut Runtime, slot: SlotId) {
     if let SlotId::Manual(number) = slot {
+        let index = usize::from(number);
         let status = rt.store.status(slot, CORE_COMPATIBILITY);
         if let Ok(mut statuses) = rt.slot_statuses.lock() {
-            statuses[usize::from(number)] = status;
+            statuses[index] = Some(status);
+            rt.slot_status_dirty[index] = true;
         }
     }
 }
@@ -688,7 +704,7 @@ fn save_slot(rt: &mut Runtime, slot: SlotId) -> Result<(), PersistenceError> {
         ),
         SlotId::Auto => format!("Auto-resume saved at frame {}", state.summary.frame),
     };
-    set_status(&rt.status, message, preview);
+    set_status(&rt.status, message);
     Ok(())
 }
 
@@ -744,16 +760,19 @@ fn load_slot(rt: &mut Runtime, slot: SlotId) -> Result<(), PersistenceError> {
             .warning
             .map_or_else(String::new, |warning| format!(" ({warning})"))
     );
-    set_status(&rt.status, message, loaded.state.summary.preview);
+    set_status(&rt.status, message);
     Ok(())
 }
 
-fn set_status(status: &Arc<Mutex<UiStatus>>, message: impl Into<String>, preview: Option<Preview>) {
+fn bump_status_revision(status: &Arc<Mutex<UiStatus>>) {
+    if let Ok(mut status) = status.lock() {
+        status.revision = status.revision.wrapping_add(1);
+    }
+}
+
+fn set_status(status: &Arc<Mutex<UiStatus>>, message: impl Into<String>) {
     if let Ok(mut status) = status.lock() {
         status.message = Some(message.into());
-        if preview.is_some() {
-            status.preview = preview;
-        }
         status.revision = status.revision.wrapping_add(1);
     }
 }
@@ -854,6 +873,36 @@ mod tests {
     }
 
     #[test]
+    fn startup_slot_scan_populates_the_cache_from_disk() {
+        let root = temp_root("slot-startup-scan");
+        let config = WorkerConfig {
+            region: Region::Ntsc,
+            auto_resume: false,
+            data_root: root.clone(),
+        };
+        let mut writer = Worker::spawn(&RomSource::Demo, &config).expect("writer worker");
+        wait_frames(&writer, 3);
+        writer.save_slot(4);
+        assert!(
+            wait_until(|| {
+                writer.slot_status(0).is_some()
+                    && matches!(writer.slot_status(4), Some(SlotStatus::Ready(_)))
+            }),
+            "slot 4 was not saved and the startup scan did not finish: {:?}",
+            writer.status()
+        );
+        writer.shutdown();
+
+        let mut reader = Worker::spawn(&RomSource::Demo, &config).expect("reader worker");
+        assert!(
+            wait_until(|| matches!(reader.slot_status(4), Some(SlotStatus::Ready(_)))),
+            "background startup scan did not publish slot 4"
+        );
+        reader.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn saves_and_loads_a_numbered_slot() {
         let root = temp_root("slot");
         let config = WorkerConfig {
@@ -865,12 +914,12 @@ mod tests {
         wait_frames(&worker, 8);
         worker.save_slot(2);
         assert!(
-            wait_until(|| matches!(worker.slot_status(2), SlotStatus::Ready(_))),
+            wait_until(|| matches!(worker.slot_status(2), Some(SlotStatus::Ready(_)))),
             "slot was not saved: {:?}",
             worker.status()
         );
         let saved_frame = match worker.slot_status(2) {
-            SlotStatus::Ready(summary) => summary.frame,
+            Some(SlotStatus::Ready(summary)) => summary.frame,
             other => panic!("slot 2 not ready after save: {other:?}"),
         };
         wait_frames(&worker, saved_frame + 3);
