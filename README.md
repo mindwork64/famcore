@@ -6,11 +6,12 @@ The project targets Linux first (x86_64 and AArch64), with NTSC and PAL as first
 
 ## Project status
 
-Milestone 1 (playable desktop vertical slice) is implemented: a native egui window runs a
-synthetic NROM demo through the headless core, presents the NTSC framebuffer through Mesa/Glow,
-accepts Player 1 keyboard input, pauses/resumes and plays audio through a bounded real-time queue.
-ZIP loading, the game library, settings hub, saves, cheats and debugger are not implemented yet.
-Current facts and the next milestone are in [PROJECT_STATE.md](docs/PROJECT_STATE.md).
+Milestone 2 is implemented: NTSC/PAL/Auto region selection, region-specific host pacing, durable
+battery-backed cartridge RAM, FamCore-owned versioned save states, ten numbered slots with
+previews/backups and an opt-in auto-resume file. The egui window still runs the synthetic demo or
+a raw `.nes` file. ZIP loading, the game library, the full settings system, cheats and the debugger
+remain unimplemented. Current facts and the next milestone are in
+[PROJECT_STATE.md](docs/PROJECT_STATE.md).
 
 ## Project documentation
 
@@ -46,7 +47,18 @@ copyrighted fixture is required.
 ```bash
 cargo run --release -p famcore-app -- --demo
 cargo run --release -p famcore-app -- /path/to/homebrew.nes
+cargo run --release -p famcore-app -- --region pal --demo
+cargo run --release -p famcore-app -- --auto-resume /path/to/homebrew.nes
 ```
+
+`--region` accepts `auto` (default), `ntsc` or `pal`; Dendy is rejected. `--auto-resume` is
+opt-in and stores a separate resume file on graceful close. The current slot (0–9) and Save/Load
+controls are in the window.
+
+Data lives under `$XDG_DATA_HOME/famcore` or `$HOME/.local/share/famcore`:
+`battery/<rom-sha256>.srm`, `states/<rom-sha256>/slot-N.fcs` and `states/<rom-sha256>/auto.fcs`.
+Use `--data-dir PATH` to override the root for testing. Files are content-addressed by the SHA-256
+of the ROM bytes, written atomically and keep a `.bak` of the previous good file.
 
 With no path, FamCore runs its built-in synthetic demo. On old GPUs or a VM, force Mesa's software
 rasteriser:
@@ -64,6 +76,9 @@ forwarded, and a focus loss releases every held button.
 
 ## Documentation
 
+- [Milestone 2 implementation brief](docs/development/MILESTONE-2-IMPLEMENTATION-TASK.md)
+- [Save-state format v1](docs/architecture/save-state-format.md)
+- [ADR-004: persistence](docs/architecture/adr/ADR-004-persistence.md)
 - [Milestone 1 verification record](docs/development/milestone-1-verification.md)
 - [ADR-002: UI shell and renderer](docs/architecture/adr/ADR-002-ui-shell-and-renderer.md)
 - [ADR-003: host audio](docs/architecture/adr/ADR-003-host-audio.md)

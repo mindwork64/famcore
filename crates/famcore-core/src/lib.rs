@@ -32,33 +32,71 @@ const _: () = assert!(Frame::SIZE == FRAME_RGBA_BYTES);
 
 /// Emulated console video standard.
 ///
-/// NTSC and PAL are the supported v1.0 regions. [`Region::Dendy`] exists because the engine
-/// reports it for some ROMs; FamCore does not claim Dendy support until it is implemented and
-/// tested as a product feature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Product-supported console regions.
+///
+/// Dendy is deliberately absent: it is not a FamCore product mode in this milestone, and a ROM
+/// that resolves to Dendy is rejected rather than being presented as NTSC or PAL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Region {
+    /// Resolve the region from the loaded ROM's header/game metadata.
+    Auto,
     /// NTSC, the North American and Japanese standard.
     Ntsc,
     /// PAL, the European standard.
     Pal,
-    /// Dendy, a PAL variant used by unlicensed hardware. Reported, not yet a product claim.
-    Dendy,
 }
 
 impl Region {
-    const fn as_core(self) -> NesRegion {
+    /// Stable lower-case name, used by CLI/config parsing.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Ntsc => NesRegion::Ntsc,
-            Self::Pal => NesRegion::Pal,
-            Self::Dendy => NesRegion::Dendy,
+            Self::Auto => "auto",
+            Self::Ntsc => "ntsc",
+            Self::Pal => "pal",
         }
     }
 
-    fn from_core(region: NesRegion) -> Self {
+    /// Parses `auto`, `ntsc` or `pal`. Dendy is not a supported value.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "ntsc" => Some(Self::Ntsc),
+            "pal" => Some(Self::Pal),
+            _ => None,
+        }
+    }
+
+    const fn as_core(self) -> NesRegion {
+        match self {
+            Self::Auto => NesRegion::Auto,
+            Self::Ntsc => NesRegion::Ntsc,
+            Self::Pal => NesRegion::Pal,
+        }
+    }
+
+    fn from_core(region: NesRegion) -> Result<Self, Error> {
         match region {
-            NesRegion::Ntsc | NesRegion::Auto => Self::Ntsc,
-            NesRegion::Pal => Self::Pal,
-            NesRegion::Dendy => Self::Dendy,
+            NesRegion::Auto | NesRegion::Ntsc => Ok(Self::Ntsc),
+            NesRegion::Pal => Ok(Self::Pal),
+            NesRegion::Dendy => Err(Error::UnsupportedRegion("Dendy")),
+        }
+    }
+
+    /// Host presentation deadline for one emulated frame, in nanoseconds.
+    ///
+    /// Derived from the pinned core's clock geometry (host pacing only; emulated timing remains
+    /// the engine's):
+    /// - NTSC: PPU `21_477_272 / 4` Hz, 262 scanlines x 341 dots, one dot skipped on odd
+    ///   rendered frames.
+    /// - PAL: PPU `26_601_712 / 5` Hz, 312 scanlines x 341 dots.
+    #[must_use]
+    pub const fn frame_nanos(self) -> Option<u64> {
+        match self {
+            Self::Auto => None,
+            Self::Ntsc => Some(16_639_264),
+            Self::Pal => Some(19_997_209),
         }
     }
 }
@@ -166,6 +204,9 @@ pub enum Error {
     /// unchanged when this is returned.
     #[error("save state could not be loaded: {0}")]
     LoadState(String),
+    /// A ROM or explicit setting selected a console region FamCore does not support.
+    #[error("unsupported console region: {0}")]
+    UnsupportedRegion(&'static str),
     /// The requested APU output sample rate is not finite, not positive, or above
     /// [`MAX_AUDIO_SAMPLE_RATE`].
     #[error("invalid audio sample rate: {0}")]
@@ -181,7 +222,16 @@ pub enum Error {
 pub struct Machine {
     deck: ControlDeck,
     frames: u64,
+    requested_region: Region,
+    resolved_region: Option<Region>,
+    audio_sample_rate: f32,
 }
+
+/// Identifies the pinned engine's save-state format in FamCore's container.
+///
+/// This is deliberately a human-readable compatibility string, not a version number guessed from
+/// semantics. Bump it only with an engine upgrade and a tested state migration.
+pub const CORE_COMPATIBILITY: &str = "tetanes-core=1.0.0";
 
 impl Machine {
     /// Creates a machine with no cartridge inserted.
@@ -203,6 +253,9 @@ impl Machine {
         Self {
             deck: ControlDeck::with_config(config),
             frames: 0,
+            requested_region: region,
+            resolved_region: (region != Region::Auto).then_some(region),
+            audio_sample_rate: 48_000.0,
         }
     }
 
@@ -219,10 +272,27 @@ impl Machine {
             .deck
             .load_rom(name, rom)
             .map_err(|err| Error::Emulation(err.to_string()))?;
+        let detected = match Region::from_core(loaded.region) {
+            Ok(region) => region,
+            Err(err) => {
+                // Do not leave a Dendy cart installed behind a caller that saw an error.
+                let _ = self.deck.unload_rom();
+                self.frames = 0;
+                self.resolved_region =
+                    (self.requested_region != Region::Auto).then_some(self.requested_region);
+                return Err(err);
+            }
+        };
         self.frames = 0;
+        self.deck.set_sample_rate(self.audio_sample_rate);
+        self.resolved_region = Some(if self.requested_region == Region::Auto {
+            detected
+        } else {
+            self.requested_region
+        });
         Ok(RomInfo {
             name: loaded.name.clone(),
-            region: Region::from_core(loaded.region),
+            region: detected,
             battery_backed: loaded.battery_backed,
         })
     }
@@ -295,6 +365,11 @@ impl Machine {
     ///
     /// Returns [`Error::SaveState`] if no ROM is loaded or encoding fails.
     pub fn save_state(&mut self) -> Result<Vec<u8>, Error> {
+        // `tetanes-core` deliberately skips its band-limited synth state in save states. Resetting
+        // the host audio filter before serializing makes the saving and restored machines start
+        // from the same filter state, which is what makes post-restore audio deterministic. This
+        // touches host filtering only; emulated APU timing and channel state are untouched.
+        self.deck.set_sample_rate(self.audio_sample_rate);
         let mut bytes = Vec::new();
         self.deck
             .save_state(&mut bytes)
@@ -313,7 +388,11 @@ impl Machine {
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.deck
             .load_state(bytes)
-            .map_err(|err| Error::LoadState(err.to_string()))
+            .map_err(|err| Error::LoadState(err.to_string()))?;
+        // The engine rebuilds its skipped synth with defaults on restore; retune it to the
+        // current region and device rate so audio continues deterministically.
+        self.deck.set_sample_rate(self.audio_sample_rate);
+        Ok(())
     }
 
     /// Presses or releases a Player 1 button.
@@ -352,6 +431,7 @@ impl Machine {
         if !sample_rate.is_finite() || sample_rate <= 0.0 || sample_rate > MAX_AUDIO_SAMPLE_RATE {
             return Err(Error::InvalidSampleRate(sample_rate));
         }
+        self.audio_sample_rate = sample_rate;
         self.deck.set_sample_rate(sample_rate);
         Ok(())
     }
@@ -399,8 +479,64 @@ impl Machine {
     }
 
     /// Changes the emulated region. Applies to the running machine; the caller decides when.
-    pub fn set_region(&mut self, region: Region) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnsupportedRegion`] when `Auto` resolves the loaded cartridge to Dendy.
+    pub fn set_region(&mut self, region: Region) -> Result<(), Error> {
         self.deck.set_region(region.as_core());
+        self.deck.set_sample_rate(self.audio_sample_rate);
+        self.requested_region = region;
+        self.resolved_region = if region == Region::Auto {
+            match self.deck.cart_region() {
+                Some(cart_region) => Some(Region::from_core(cart_region)?),
+                None => None,
+            }
+        } else {
+            Some(region)
+        };
+        Ok(())
+    }
+
+    /// The resolved NTSC/PAL region, or `None` when Auto has no ROM to resolve from.
+    #[must_use]
+    pub const fn region(&self) -> Option<Region> {
+        self.resolved_region
+    }
+
+    /// Host presentation deadline for the resolved region, or `None` before resolution.
+    #[must_use]
+    pub const fn frame_nanos(&self) -> Option<u64> {
+        match self.resolved_region {
+            Some(region) => region.frame_nanos(),
+            None => None,
+        }
+    }
+
+    /// Steps exactly one CPU instruction, without advancing the FamCore frame counter.
+    ///
+    /// This uses the stable [`ControlDeck::clock_instr`] API; `unstable` is not enabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Emulation`] if no ROM is loaded or the engine reports an error.
+    pub fn clock_instr(&mut self) -> Result<(), Error> {
+        self.deck
+            .clock_instr()
+            .map_err(|err| Error::Emulation(err.to_string()))?;
+        // An instruction can cross a frame boundary. Keep the FamCore counter in step with the
+        // engine's completed-frame count, but never move it backwards: container metadata may be
+        // ahead of the restored PPU counter.
+        let completed = u64::from(self.deck.frame_number());
+        if completed > self.frames {
+            self.frames = completed;
+        }
+        Ok(())
+    }
+
+    /// Restores the FamCore frame counter stored in a save-state container.
+    pub const fn set_frame_counter(&mut self, frames: u64) {
+        self.frames = frames;
     }
 
     /// Frames completed since the current ROM was loaded or the machine was reset.

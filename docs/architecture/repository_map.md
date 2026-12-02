@@ -19,6 +19,8 @@ famcore/
 │   │   └── tests/             # synthetic NROM determinism + input-effect tests
 │   ├── famcore-audio/         # CPAL output + bounded rtrb SPSC queue
 │   │   └── src/lib.rs
+│   ├── famcore-persistence/   # ROM identity, battery files, state container/slots
+│   │   └── src/{identity,battery,state,store,preview,atomic,paths}.rs
 │   └── famcore-app/           # eframe/Glow window, demo ROM, session, CLI
 │       ├── src/main.rs        # argument parsing and eframe startup
 │       ├── src/app.rs         # UI, pacing, input, texture, diagnostics
@@ -44,6 +46,8 @@ reference-ROM corpus. Do not create empty shells for them.
 | `docs/architecture/adr/ADR-001-core-strategy.md` | adopt pinned `tetanes-core` 1.0.0 |
 | `docs/architecture/adr/ADR-002-ui-shell-and-renderer.md` | eframe 0.33 + Glow (MSRV 1.88) |
 | `docs/architecture/adr/ADR-003-host-audio.md` | CPAL + rtrb real-time boundary |
+| `docs/architecture/adr/ADR-004-persistence.md` | battery/state storage, slots, auto-resume |
+| `docs/architecture/save-state-format.md` | version-1 container byte layout |
 | `docs/architecture/overview.md` | dependency directions and boundary rules |
 | `docs/PROJECT_STATE.md` | current milestone, facts, blockers, next task |
 
@@ -60,3 +64,6 @@ reference-ROM corpus. Do not create empty shells for them.
 - Only `famcore-core` may name `tetanes-core` types; CI enforces no GUI/audio/window
   dependency in that crate.
 - Deterministic execution requires `RamState::AllZeros`; `Config::default()` is randomising.
+- Region is resolved to NTSC/PAL at load (Auto or explicit); Dendy is rejected.
+- Host frame deadlines: NTSC 16,639,264 ns, PAL 19,997,209 ns (presentation only).
+- Persistence root: `$XDG_DATA_HOME/famcore` or `$HOME/.local/share/famcore`.

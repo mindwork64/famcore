@@ -1,0 +1,15 @@
+[package]
+name = "famcore-persistence"
+description = "FamCore battery-save and versioned save-state storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

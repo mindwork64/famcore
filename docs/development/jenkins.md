@@ -37,8 +37,8 @@ The environment stage prints `pkg-config --modversion` for `alsa`, `x11`, `wayla
 5. **Tests** — `cargo test --workspace --all-features`.
 6. **Policy** — `.env` not tracked, no GitHub Actions workflow, `famcore-core` free of host
    presentation/audio crates (`winit`, `wgpu`, `eframe`, `egui`, `cpal`, `alsa`, `rodio`, `sdl2`),
-   `famcore-audio` free of the engine/UI, and `famcore-app` without a direct `tetanes-core`
-   dependency.
+   `famcore-audio` free of the engine/UI, `famcore-persistence` free of the engine/UI/audio, and
+   `famcore-app` without a direct `tetanes-core` dependency.
 7. **Release build** — `cargo build --workspace --release`.
 8. **Binary smoke** — `./target/release/famcore --help` proves the binary links and parses its
    command line without needing a display.
@@ -64,8 +64,8 @@ exact commit is green and the App check is visible on that SHA/PR.
 ## Discovery and triggers
 
 The multibranch job scans the GitHub repository with a periodic folder trigger (every 10 minutes).
-There is no inbound webhook proved to reach this host, so a push is picked up by the next scan;
-use "Scan Repository Now" for immediate verification.
+There is no inbound webhook proved to reach this host, so a push is picked up by the next scan.
+Do not start Jenkins builds manually; let the configured normal discovery run the PR build.
 
 Pull requests are discovered with the **head revision** strategy, so Jenkins checks out the exact
 PR head commit that the GitHub App check is attached to (no synthetic merge commit). Legacy GitHub
@@ -92,7 +92,8 @@ curl -sS -u "$JENKINS_USERNAME:$JENKINS_TOKEN" \
 
 ## Status
 
-- Milestone 1 extends the same job; the new crates build through the workspace commands.
+- Milestone 2 extends the same job; the new persistence crate builds through the workspace
+  commands and the policy stage enforces its dependency boundary.
 - The GitHub App check name remains `Jenkins / famcore`, published on the PR head SHA.
 - Job created: 2026-12-01 (Milestone 0).
 - First branch build: [`famcore/milestone-0-foundation #1`](https://jenkins.aeroflot2.ru/job/famcore/job/milestone-0-foundation/1/)

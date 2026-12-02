@@ -192,6 +192,11 @@ impl AudioOutput {
         self.paused.store(paused, Ordering::Relaxed);
     }
 
+    /// Requests a one-shot drain of queued samples (for state loads and hard resets).
+    pub fn flush(&self) {
+        self.flush.store(true, Ordering::Relaxed);
+    }
+
     /// Queues mono samples without blocking.
     ///
     /// Returns the number of samples dropped because the queue was full.

@@ -5,9 +5,10 @@ Last updated: 2026-12-01 (Milestone 0).
 ## Dependency direction
 
 ```text
-famcore-app (eframe/Glow, demo ROM, session, pacing)
-   ├──► famcore-core  ──► tetanes-core (pinned =1.0.0)
-   └──► famcore-audio ──► CPAL + rtrb
+famcore-app (eframe/Glow, region/slot UI, worker orchestration)
+   ├──► famcore-core        ──► tetanes-core (pinned =1.0.0)
+   ├──► famcore-audio       ──► CPAL + rtrb
+   └──► famcore-persistence ──► sha2 (no engine/UI/audio dependency)
 ```
 
 `famcore-core` is the only crate allowed to depend on the emulation engine. It exposes FamCore
@@ -15,8 +16,10 @@ types (`Machine`, `Region`, `Button`, `RomInfo`, `Error`) and byte/`Read`-based 
 engine can be replaced behind the boundary without touching product code.
 
 `famcore-audio` owns the host audio device and the bounded SPSC queue. It does not depend on the
-engine, the UI or `famcore-core`. `famcore-app` owns the window, input mapping, pacing, demo ROM
-and orchestration; it reaches the engine only through `famcore-core`.
+engine, the UI or `famcore-core`. `famcore-persistence` owns ROM identity (SHA-256), battery files,
+the versioned state container and slot/auto-resume storage; it has no engine, GUI or audio
+dependency. `famcore-app` owns the window, input mapping, region/slot controls and orchestration;
+it reaches the engine only through `famcore-core`.
 
 ## Boundary rules
 
@@ -52,6 +55,10 @@ Actions workflow is added.
 - The framebuffer is uploaded to one persistent egui texture only when a frame completes.
 - Audio samples cross a fixed 250 ms `rtrb` queue; the callback converts and writes only, and a
   full queue drops the newest samples while an empty one writes silence.
+- Region is a session property: Auto resolves from ROM metadata, explicit NTSC/PAL overrides it,
+  and Dendy is rejected. The worker derives its deadline from the resolved region.
+- Battery and save states are separate stores, both keyed by ROM SHA-256. Numbered slots 0–9 and
+  the opt-in auto-resume file cannot overwrite each other; writes are atomic with `.bak` retention.
 - Pause stops frame production, releases all inputs and silences audio without destroying state.
 
 ## Engine facts that shaped the boundary
