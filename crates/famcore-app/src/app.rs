@@ -30,6 +30,7 @@ pub struct FamCoreApp {
     texture: Option<egui::TextureHandle>,
     preview_texture: Option<egui::TextureHandle>,
     preview_revision: u64,
+    preview_slot: u8,
     active_slot: u8,
     slot_status: Option<SlotStatus>,
     status_revision: u64,
@@ -85,6 +86,7 @@ impl FamCoreApp {
             texture: None,
             preview_texture: None,
             preview_revision: 0,
+            preview_slot: 0,
             active_slot: 0,
             slot_status,
             status_revision: 0,
@@ -165,15 +167,23 @@ impl FamCoreApp {
                 self.status_revision = revision;
                 self.slot_status = Some(worker.slot_status(current_slot));
             }
-            let preview = match &self.slot_status {
-                Some(SlotStatus::Ready(summary)) => summary.preview.clone(),
-                Some(SlotStatus::Empty | SlotStatus::Corrupt(_)) => None,
-                None => worker.preview(),
-            };
-            if self.preview_revision != revision {
+            if should_refresh_preview(
+                current_slot,
+                self.preview_slot,
+                revision,
+                self.preview_revision,
+            ) {
+                let preview = preview_for_slot_status(self.slot_status.as_ref()).or_else(|| {
+                    if self.slot_status.is_none() {
+                        worker.preview()
+                    } else {
+                        None
+                    }
+                });
                 self.preview_texture = preview
                     .as_ref()
                     .map(|preview| Self::preview_texture(ctx, preview));
+                self.preview_slot = current_slot;
                 self.preview_revision = revision;
             }
         }
@@ -189,13 +199,9 @@ impl FamCoreApp {
     }
 
     fn apply_slot_preview(&mut self, ctx: &egui::Context) {
-        self.preview_texture = match &self.slot_status {
-            Some(SlotStatus::Ready(summary)) => summary
-                .preview
-                .as_ref()
-                .map(|preview| Self::preview_texture(ctx, preview)),
-            _ => None,
-        };
+        self.preview_texture = preview_for_slot_status(self.slot_status.as_ref())
+            .as_ref()
+            .map(|preview| Self::preview_texture(ctx, preview));
     }
 
     fn upload_frame(ctx: &egui::Context, texture: &mut Option<egui::TextureHandle>, frame: &[u8]) {
@@ -306,8 +312,13 @@ impl FamCoreApp {
         {
             worker.load_slot(slot);
         }
-        if slot_changed && let State::Running(worker) = &self.state {
-            self.slot_status = Some(worker.slot_status(self.active_slot));
+        if slot_changed {
+            if let State::Running(worker) = &self.state {
+                self.slot_status = Some(worker.slot_status(self.active_slot));
+                self.preview_revision = worker.status_revision();
+            }
+            self.apply_slot_preview(ctx);
+            self.preview_slot = self.active_slot;
         }
 
         egui::SidePanel::right("state-panel")
@@ -507,6 +518,22 @@ fn map_key(key: egui::Key) -> Option<Button> {
     })
 }
 
+fn preview_for_slot_status(slot_status: Option<&SlotStatus>) -> Option<Preview> {
+    match slot_status {
+        Some(SlotStatus::Ready(summary)) => summary.preview.clone(),
+        Some(SlotStatus::Empty | SlotStatus::Corrupt(_)) | None => None,
+    }
+}
+
+fn should_refresh_preview(
+    selected_slot: u8,
+    cached_slot: u8,
+    status_revision: u64,
+    cached_revision: u64,
+) -> bool {
+    selected_slot != cached_slot || status_revision != cached_revision
+}
+
 fn frames_since_start(frames: u64, start: u64) -> u64 {
     frames.saturating_sub(start)
 }
@@ -569,6 +596,42 @@ mod tests {
         assert_eq!(frames_since_start(122, 122), 0);
         assert_eq!(frames_since_start(132, 122), 10);
         assert_eq!(frames_since_start(5, 122), 0);
+    }
+
+    #[test]
+    fn slot_switch_invalidates_preview_even_when_status_revision_is_unchanged() {
+        assert!(should_refresh_preview(1, 0, 7, 7));
+        assert!(should_refresh_preview(0, 0, 8, 7));
+        assert!(!should_refresh_preview(0, 0, 7, 7));
+    }
+
+    #[test]
+    fn preview_is_taken_from_the_selected_slot_and_cleared_for_empty_or_corrupt_slots() {
+        use famcore_persistence::{SlotId, StateRegion, StateSummary};
+
+        let first = Preview::new(1, 1, vec![1, 2, 3, 4]).expect("first preview");
+        let second = Preview::new(1, 1, vec![5, 6, 7, 8]).expect("second preview");
+        let ready = |preview: Preview, slot| {
+            SlotStatus::Ready(StateSummary {
+                region: StateRegion::Ntsc,
+                mapper: 0,
+                submapper: 0,
+                slot: SlotId::Manual(slot),
+                frame: u64::from(slot),
+                timestamp: 0,
+                preview: Some(preview),
+            })
+        };
+        let first_slot = ready(first.clone(), 0);
+        let second_slot = ready(second.clone(), 1);
+
+        assert_eq!(preview_for_slot_status(Some(&first_slot)), Some(first));
+        assert_eq!(preview_for_slot_status(Some(&second_slot)), Some(second));
+        assert_eq!(preview_for_slot_status(Some(&SlotStatus::Empty)), None);
+        assert_eq!(
+            preview_for_slot_status(Some(&SlotStatus::Corrupt("bad checksum".to_owned()))),
+            None
+        );
     }
 
     #[test]

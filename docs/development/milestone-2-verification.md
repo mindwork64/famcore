@@ -26,11 +26,11 @@ cargo +1.88.0 build --workspace --release
 python3 scripts/dependency_inventory.py
 ```
 
-Result: all exit 0 on both toolchains. **68 tests pass, 0 failed.**
+Result: all exit 0 on both toolchains. **70 tests pass, 0 failed.**
 
 | Target | Tests |
 |---|---:|
-| `famcore-app` unit tests (CLI, region, worker, slots, auto-resume, battery, container) | 23 |
+| `famcore-app` unit tests (CLI, region, worker, slots, auto-resume, battery, container, preview selection) | 25 |
 | `famcore-audio` | 7 |
 | `famcore-core` headless smoke | 5 |
 | `famcore-core` input boundary | 4 |
